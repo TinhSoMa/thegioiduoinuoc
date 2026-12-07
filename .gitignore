@@ -1,0 +1,11 @@
+# Game binaries and derived APK/ZIP packages are local-only.
+apk/
+
+# Generated reverse-engineering output (regenerate with reverse/tools/extract_selected.py).
+reverse/1.2.4/extracted/
+reverse/1.2.4/pretty/
+reverse/1.2.4/normalized/
+
+# Local scratch files.
+*.tmp
+*.log
