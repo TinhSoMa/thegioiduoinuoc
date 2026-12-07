@@ -1,9 +1,9 @@
 # AGENTS.md
 
 ## What this is
-- Artifact/workspace directory: not a git repo; no source manifest or build/test/lint tooling.
+- Git repo initialized; tracked files are docs, QoL sources, extractor, and extraction manifest. Game binaries stay local.
 - Primary artifact: `apk/Thế giới nước sinh tồn_1.2.4.apks` (~552 MiB), a `.apks` Android split-APK bundle (ZIP) for app version 1.2.4.
-- Derived QoL releases: `apk/qol_mod_1.2.4_v3/` and `apk/TheGioiNuocSinhTon_1.2.4_QOL_x86_64_v3.zip`.
+- Derived QoL releases: `apk/qol_mod_1.2.4_v3/` and `apk/TheGioiNuocSinhTon_1.2.4_QOL_x86_64_v3.zip`; v4 is source-only hot-update so far.
 - Derived reverse-engineering workspace: `reverse/` (see below).
 - `apk/.thumbnails/` is file-manager metadata; ignore it.
 
@@ -30,7 +30,7 @@ Read these first:
 - `reverse/1.2.4/normalized/BuildingProduceParamCfg.json` — queue/auto params.
 - `reverse/1.2.4/normalized/config_index.json` — config asset name to source mapping.
 - `reverse/1.2.4/notes/factory-logic.md` — factory/production logic, flow, risks, test notes.
-- `reverse/1.2.4/qol/qol_application_v3.js` — current QoL source (v2 kept alongside).
+- `reverse/1.2.4/qol/qol_application_v4.js` — current QoL source (v2/v3 kept alongside).
 
 Commands:
 - Re-extract same version: `python reverse\tools\extract_selected.py --version 1.2.4`
@@ -43,11 +43,22 @@ Commands:
 - Only `x86_64` native ABI is present; physical ARM devices are unsupported.
 - Install with `bundletool install-apks --apks="<path>"`, or unzip and `adb install-multiple` all splits.
 
+## QoL v4 state (current)
+- Source: `reverse/1.2.4/qol/qol_application_v4.js`; 28,683 bytes; SHA256 `fa66d065224cd8b430dd980a05d7d91c444d0ab948b079d2358df3e856d5ee3c`; `node --check` passes.
+- Features: `COLLECT ALL`; `AUTO PRODUCE` for all regular factory types via `isFactory()`; default `LOW>HIGH`; `ORDER` toggles `HIGH>LOW`; auto-collect every 8 s; client-side and OFF by default.
+- Auto respects building level, queue cap 6, stock cap, current resources, and in-flight pending reservations; it never calls `buyProducts`.
+- Auto pauses while the app is hidden and skips starts while official `autoProduceForever` / `autoProduceEndTime` is active.
+- Deployed by root hot-update, not re-signed APK: `/data/data/com.thegioinuoc.vn/files/gx_game_hotupdate/application.js`, owner `10082:10082`, mode `600`. v3 remains embedded as fallback.
+- Pre-v4 app-data backup: `/sdcard/Download/tgdn_before_v4_20261207_223640.tar.gz` (~95 MB).
+- Verified on LDPlayer `emulator-5554`: v4 loads; UI/menu; `食品厂 -> 烤鱼`; `切鱼厂 -> 生鱼片`; `海水厂 -> 淡水`; 6 starts per factory; auto-collect/restart; app-hidden pause (device 22:45:03-22:46:43, no starts).
+- `pickRecipe` order verified with a Node mock: LOW picks L1, HIGH picks L5. On-device higher-level recipe selection was not observed because tested factories only exposed L1.
+- Official auto-active skip is implemented but not device-tested. v4 APK packaging is deferred; keystore password is unknown.
+
 ## QoL v3 state
 - Final package: `apk/qol_mod_1.2.4_v3/` and `apk/TheGioiNuocSinhTon_1.2.4_QOL_x86_64_v3.zip`.
 - ZIP SHA256: `4CFE6714FB030A4BF329125B732AAF804442FAC7D140D07F4C049E4BEC5AE353`.
 - 5 APKs re-signed with `CN=QOL`; install requires `-i com.android.vending`.
 - Features: `COLLECT ALL`; continuous `AUTO COOK` for `食品厂` / `食品厂B` only; no paid auto bypass; auto is client-side and OFF by default.
 - Auto respects level, queue cap 6, stock cap, and current resources; it never calls `buyProducts`.
-- Test caveat: current test account has no food factory. Auto start/queue was verified with `切鱼厂`; direct food-factory path is still unverified.
-- Do not overwrite v1/v2 packages.
+- V3-era test caveat: food factory was absent then; v4 later verified the `食品厂` path. Kept as historical v3 state.
+- Do not overwrite v1/v2/v3 packages.

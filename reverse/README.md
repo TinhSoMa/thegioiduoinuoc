@@ -30,6 +30,7 @@ reverse\
     qol\
       qol_application_v2.js
       qol_application_v3.js
+      qol_application_v4.js
 ```
 
 ## Dữ liệu đã extract
@@ -58,7 +59,9 @@ reverse\
   `1.2.4\normalized\config_index.json`
 - Ghi chú logic xưởng:
   `1.2.4\notes\factory-logic.md`
-- Source QoL đã dùng:
+- Source QoL hiện tại:
+  `1.2.4\qol\qol_application_v4.js`
+- Source QoL cũ (fallback):
   `1.2.4\qol\qol_application_v3.js`
 
 Nên tìm trong `pretty\index.pretty.js` hoặc `extracted\assets\assets\main\index.js`

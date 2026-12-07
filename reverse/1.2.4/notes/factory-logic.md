@@ -170,7 +170,41 @@ Tất cả recipe thường có `limitType = ""`.
 Nhiều recipe cấp cao cần item đã chế biến từ xưởng khác:
 `生鱼片`, `鱼油`, `鱼胶`, `鱼籽`, `鱼露`, `鱼丸`, `烤鱼`, `酒精`, `面包`...
 
-## QoL v3 đang làm
+## QoL v4 hiện tại
+
+Nguồn: `..\qol\qol_application_v4.js` (28.683 bytes, SHA256
+`fa66d065224cd8b430dd980a05d7d91c444d0ab948b079d2358df3e856d5ee3c`).
+
+- Dùng `isFactory()` + `building.factory.factoryQ` để lấy mọi xưởng thường;
+  bỏ qua xưởng đang xây.
+- `orderMode` mặc định `low` (LOW>HIGH); nút `ORDER` đổi sang `high`
+  (HIGH>LOW).
+- `pickRecipe()` lọc theo `building.level`, sort theo `unlockLevel` rồi
+  `produceTime`, bỏ qua stock cap và nguyên liệu thiếu; trừ phần `pending`
+  của các start đang chờ.
+- `autoTick()` mỗi 1 giây; auto-collect mỗi 8 giây; start tối đa 1 xưởng mỗi
+  1,2 giây; cooldown 2,5 giây/xưởng.
+- Tôn trọng queue cap 6, stock cap, level và tài nguyên hiện tại; không gọi
+  `buyProducts`.
+- Không start khi app đang ẩn; không start khi official auto đang bật
+  (`autoProduceForever` hoặc `autoProduceEndTime > serverTime`).
+- Deploy hot-update:
+  `/data/data/com.thegioinuoc.vn/files/gx_game_hotupdate/application.js`
+  owner `10082:10082`, mode `600`; v3 vẫn embedded làm fallback.
+- Backup trước v4:
+  `/sdcard/Download/tgdn_before_v4_20261207_223640.tar.gz`.
+
+Đã test:
+
+- Load v4, UI/menu; `食品厂 -> 烤鱼`, `切鱼厂 -> 生鱼片`,
+  `海水厂 -> 淡水`; `切鱼厂`/`海水厂` 6 start mỗi xưởng; auto-collect/restart.
+- `pickRecipe` unit test: LOW chọn L1, HIGH chọn L5.
+- Background: app ẩn 22:45:03, hiện lại 22:46:43; không có start trong khoảng
+  ẩn; resume start lại.
+- Chưa test official auto active; chưa thấy recipe > L1 trên device vì xưởng
+  test chỉ mở L1. V4 APK packaging chưa làm.
+
+## QoL v3 (trước)
 
 Nguồn: `..\qol\qol_application_v3.js` (bản làm việc trước).
 
@@ -211,20 +245,32 @@ Khác game gốc:
 
 ## Đánh giá / rủi ro
 
-- Chọn recipe cao nhất có thể đốt nguyên liệu quý; nên cho chọn recipe ưu tiên.
-- Nếu auto chính thức đang bật, QoL bỏ qua toàn bộ, kể cả xưởng chưa set `autoProductId`.
-- Nếu auto chính thức hết hạn nhưng `autoProductId` còn, QoL có thể start món khác.
-- QoL không cập nhật queue local; server chậm có thể gây start trùng.
+- V4 mặc định `LOW>HIGH`; chế độ `HIGH>LOW` có thể đốt nguyên liệu quý.
+- Nếu auto chính thức đang bật, QoL bỏ qua toàn bộ, kể cả xưởng chưa set
+  `autoProductId`.
+- Nếu auto chính thức hết hạn nhưng `autoProductId` còn, QoL có thể start món
+  khác.
+- V4 có `pending` reservation nhưng không phải queue local đầy đủ; server chậm
+  vẫn có thể gây start trùng.
 - Status `waiting resources` gộp chung queue đầy / kho đầy / thiếu nguyên liệu.
-- Auto chỉ chạy khi app mở; không auto nền/offline.
-- Chưa test trực tiếp `食品厂`/`食品厂B` vì tài khoản test không có; đã test start/queue với `切鱼厂`.
+- Auto chỉ chạy khi app mở; v4 pause khi app ẩn, không auto nền/offline.
+- V4 official-auto skip chưa test trên device; chưa thấy recipe > L1 vì xưởng
+  test chỉ mở L1.
 
 ## Test đã ghi nhận
 
+- V4 load từ hot-update; UI/menu hiển thị; `食品厂 -> 烤鱼`,
+  `切鱼厂 -> 生鱼片`, `海水厂 -> 淡水` đều start.
+- `切鱼厂`/`海水厂`: 6 start mỗi xưởng; sau đó `all queues full`; auto-collect
+  và restart sau chu kỳ.
+- V4 background: ẩn app 22:45:03, hiện lại 22:46:43; không có auto start khi
+  ẩn; start lại ngay sau khi hiện.
+- V4 `pickRecipe` unit test: LOW -> L1, HIGH -> L5.
 - Shadow test và embedded test đều load QoL.
 - 6 lần start `切鱼厂`; cá giảm 102 → 66, đúng 6 cá/lần.
 - Sau 6 lần, dừng ở `waiting resources`; phù hợp queue cap 6.
-- Embedded v3 báo `Auto: ON | no food factory` trên tài khoản không có xưởng food.
+- Embedded v3 báo `Auto: ON | no food factory` trên tài khoản không có xưởng food
+  (trước khi v4 test).
 
 ## Tra cứu nhanh
 
