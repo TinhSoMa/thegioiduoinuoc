@@ -1,0 +1,26 @@
+[
+  {
+    "id": 1,
+    "buyCount": 1,
+    "price": [
+      "RUBY",
+      100
+    ]
+  },
+  {
+    "id": 2,
+    "buyCount": 2,
+    "price": [
+      "RUBY",
+      200
+    ]
+  },
+  {
+    "id": 3,
+    "buyCount": 3,
+    "price": [
+      "RUBY",
+      300
+    ]
+  }
+]

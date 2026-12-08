@@ -1,0 +1,56 @@
+[
+  {
+    "shelfId": 1,
+    "shopId": 1001,
+    "isRefresh": "否",
+    "count": 1
+  },
+  {
+    "shelfId": 2,
+    "shopId": 1002,
+    "isRefresh": "否",
+    "count": 1
+  },
+  {
+    "shelfId": 3,
+    "shopId": 1003,
+    "isRefresh": "否",
+    "count": 1
+  },
+  {
+    "shelfId": 4,
+    "shopId": 1004,
+    "isRefresh": "是",
+    "count": 5
+  },
+  {
+    "shelfId": 5,
+    "shopId": 1004,
+    "isRefresh": "是",
+    "count": 5
+  },
+  {
+    "shelfId": 6,
+    "shopId": 1004,
+    "isRefresh": "是",
+    "count": 5
+  },
+  {
+    "shelfId": 7,
+    "shopId": 1005,
+    "isRefresh": "是",
+    "count": 3
+  },
+  {
+    "shelfId": 8,
+    "shopId": 1005,
+    "isRefresh": "是",
+    "count": 3
+  },
+  {
+    "shelfId": 9,
+    "shopId": 1006,
+    "isRefresh": "是",
+    "count": 1
+  }
+]

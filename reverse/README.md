@@ -27,6 +27,8 @@ reverse\
       ...các config khác...
     notes\
       factory-logic.md
+      dual-combine-logic.md
+      data\dual-combine\
     qol\
       qol_application.js
       qol_application_v2.js
@@ -60,8 +62,14 @@ reverse\
   `1.2.4\normalized\config_index.json`
 - Ghi chú logic xưởng:
   `1.2.4\notes\factory-logic.md`
+- Ghi chú logic DualCombine / Hợp Nhất (runtime 1.4.6.26):
+  `1.2.4\notes\dual-combine-logic.md`
+- Config snapshot DualCombine:
+  `1.2.4\notes\data\dual-combine\`
 - Source QoL hiện tại (canonical):
   `1.2.4\qol\qol_application.js`
+- Feature `AUTO GHÉP` DualCombine:
+  `1.2.4\qol\qol_dualcombine.js`
 - Lịch sử QoL:
   Git history (v2-v4 giữ làm mốc cũ)
 - Fallback đã ký:
@@ -117,3 +125,5 @@ npx --yes js-beautify -f .\1.2.4\extracted\assets\src\chunks\bundle.js -o .\1.2.
 - `normalized\` bóc wrapper Cocos dạng:
   `json[5][0][2]["data"]`.
 - `config_index.json` ánh xạ tên config -> file nguồn -> file đã chuẩn hóa.
+- `notes/data/dual-combine/` là snapshot config runtime đã chọn lọc, không do extractor tạo và không phải bản extract đầy đủ của APK.
+- Runtime hiện tại là official APK `kangame` + root hot-update `1.4.6.26`, QoL đặt tại `/data/data/com.thegioinuoc.vn/files/gx_game_hotupdate/application.js`. Không cài APK `CN=QOL` lên app official; xem `AGENTS.md` để biết hash, backup và rollback.

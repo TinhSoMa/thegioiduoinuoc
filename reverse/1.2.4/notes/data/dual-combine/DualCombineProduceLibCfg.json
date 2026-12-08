@@ -1,0 +1,612 @@
+[
+  {
+    "libId": "钩4",
+    "pieceId": "鱼1",
+    "weight": 100
+  },
+  {
+    "libId": "钩5",
+    "pieceId": "鱼1",
+    "weight": 88
+  },
+  {
+    "libId": "钩5",
+    "pieceId": "鱼2",
+    "weight": 2
+  },
+  {
+    "libId": "钩5",
+    "pieceId": "鱼皮1",
+    "weight": 10
+  },
+  {
+    "libId": "钩6",
+    "pieceId": "鱼1",
+    "weight": 86
+  },
+  {
+    "libId": "钩6",
+    "pieceId": "鱼2",
+    "weight": 4
+  },
+  {
+    "libId": "钩6",
+    "pieceId": "鱼皮1",
+    "weight": 10
+  },
+  {
+    "libId": "钩7",
+    "pieceId": "鱼1",
+    "weight": 82
+  },
+  {
+    "libId": "钩7",
+    "pieceId": "鱼2",
+    "weight": 6
+  },
+  {
+    "libId": "钩7",
+    "pieceId": "鱼3",
+    "weight": 2
+  },
+  {
+    "libId": "钩7",
+    "pieceId": "鱼皮1",
+    "weight": 10
+  },
+  {
+    "libId": "钩8",
+    "pieceId": "鱼1",
+    "weight": 78
+  },
+  {
+    "libId": "钩8",
+    "pieceId": "鱼2",
+    "weight": 8
+  },
+  {
+    "libId": "钩8",
+    "pieceId": "鱼3",
+    "weight": 4
+  },
+  {
+    "libId": "钩8",
+    "pieceId": "鱼皮1",
+    "weight": 10
+  },
+  {
+    "libId": "钩9",
+    "pieceId": "鱼1",
+    "weight": 74
+  },
+  {
+    "libId": "钩9",
+    "pieceId": "鱼2",
+    "weight": 10
+  },
+  {
+    "libId": "钩9",
+    "pieceId": "鱼3",
+    "weight": 6
+  },
+  {
+    "libId": "钩9",
+    "pieceId": "鱼皮1",
+    "weight": 10
+  },
+  {
+    "libId": "钩10",
+    "pieceId": "鱼1",
+    "weight": 72
+  },
+  {
+    "libId": "钩10",
+    "pieceId": "鱼2",
+    "weight": 10
+  },
+  {
+    "libId": "钩10",
+    "pieceId": "鱼3",
+    "weight": 8
+  },
+  {
+    "libId": "钩10",
+    "pieceId": "鱼皮1",
+    "weight": 10
+  },
+  {
+    "libId": "钩11",
+    "pieceId": "鱼1",
+    "weight": 70
+  },
+  {
+    "libId": "钩11",
+    "pieceId": "鱼2",
+    "weight": 10
+  },
+  {
+    "libId": "钩11",
+    "pieceId": "鱼3",
+    "weight": 10
+  },
+  {
+    "libId": "钩11",
+    "pieceId": "鱼皮1",
+    "weight": 10
+  },
+  {
+    "libId": "针4",
+    "pieceId": "布1",
+    "weight": 100
+  },
+  {
+    "libId": "针5",
+    "pieceId": "布1",
+    "weight": 88
+  },
+  {
+    "libId": "针5",
+    "pieceId": "布2",
+    "weight": 2
+  },
+  {
+    "libId": "针5",
+    "pieceId": "纸1",
+    "weight": 10
+  },
+  {
+    "libId": "针6",
+    "pieceId": "布1",
+    "weight": 86
+  },
+  {
+    "libId": "针6",
+    "pieceId": "布2",
+    "weight": 4
+  },
+  {
+    "libId": "针6",
+    "pieceId": "纸1",
+    "weight": 10
+  },
+  {
+    "libId": "针7",
+    "pieceId": "布1",
+    "weight": 82
+  },
+  {
+    "libId": "针7",
+    "pieceId": "布2",
+    "weight": 6
+  },
+  {
+    "libId": "针7",
+    "pieceId": "布3",
+    "weight": 2
+  },
+  {
+    "libId": "针7",
+    "pieceId": "纸1",
+    "weight": 10
+  },
+  {
+    "libId": "针8",
+    "pieceId": "布1",
+    "weight": 78
+  },
+  {
+    "libId": "针8",
+    "pieceId": "布2",
+    "weight": 8
+  },
+  {
+    "libId": "针8",
+    "pieceId": "布3",
+    "weight": 4
+  },
+  {
+    "libId": "针8",
+    "pieceId": "纸1",
+    "weight": 10
+  },
+  {
+    "libId": "针9",
+    "pieceId": "布1",
+    "weight": 74
+  },
+  {
+    "libId": "针9",
+    "pieceId": "布2",
+    "weight": 10
+  },
+  {
+    "libId": "针9",
+    "pieceId": "布3",
+    "weight": 6
+  },
+  {
+    "libId": "针9",
+    "pieceId": "纸1",
+    "weight": 10
+  },
+  {
+    "libId": "针10",
+    "pieceId": "布1",
+    "weight": 72
+  },
+  {
+    "libId": "针10",
+    "pieceId": "布2",
+    "weight": 10
+  },
+  {
+    "libId": "针10",
+    "pieceId": "布3",
+    "weight": 8
+  },
+  {
+    "libId": "针10",
+    "pieceId": "纸1",
+    "weight": 10
+  },
+  {
+    "libId": "针11",
+    "pieceId": "布1",
+    "weight": 70
+  },
+  {
+    "libId": "针11",
+    "pieceId": "布2",
+    "weight": 10
+  },
+  {
+    "libId": "针11",
+    "pieceId": "布3",
+    "weight": 10
+  },
+  {
+    "libId": "针11",
+    "pieceId": "纸1",
+    "weight": 10
+  },
+  {
+    "libId": "金属5",
+    "pieceId": "家具1",
+    "weight": 100
+  },
+  {
+    "libId": "金属6",
+    "pieceId": "家具1",
+    "weight": 90
+  },
+  {
+    "libId": "金属6",
+    "pieceId": "玩具1",
+    "weight": 10
+  },
+  {
+    "libId": "金属7",
+    "pieceId": "家具1",
+    "weight": 88
+  },
+  {
+    "libId": "金属7",
+    "pieceId": "家具2",
+    "weight": 2
+  },
+  {
+    "libId": "金属7",
+    "pieceId": "玩具1",
+    "weight": 10
+  },
+  {
+    "libId": "金属8",
+    "pieceId": "家具1",
+    "weight": 86
+  },
+  {
+    "libId": "金属8",
+    "pieceId": "家具2",
+    "weight": 4
+  },
+  {
+    "libId": "金属8",
+    "pieceId": "玩具1",
+    "weight": 10
+  },
+  {
+    "libId": "金属9",
+    "pieceId": "家具1",
+    "weight": 84
+  },
+  {
+    "libId": "金属9",
+    "pieceId": "家具2",
+    "weight": 6
+  },
+  {
+    "libId": "金属9",
+    "pieceId": "玩具1",
+    "weight": 10
+  },
+  {
+    "libId": "金属10",
+    "pieceId": "家具1",
+    "weight": 82
+  },
+  {
+    "libId": "金属10",
+    "pieceId": "家具2",
+    "weight": 8
+  },
+  {
+    "libId": "金属10",
+    "pieceId": "玩具1",
+    "weight": 10
+  },
+  {
+    "libId": "金属11",
+    "pieceId": "家具1",
+    "weight": 80
+  },
+  {
+    "libId": "金属11",
+    "pieceId": "家具2",
+    "weight": 10
+  },
+  {
+    "libId": "金属11",
+    "pieceId": "玩具1",
+    "weight": 10
+  },
+  {
+    "libId": "玻璃5",
+    "pieceId": "水1",
+    "weight": 100
+  },
+  {
+    "libId": "塑料4",
+    "pieceId": "玻璃1",
+    "weight": 100
+  },
+  {
+    "libId": "塑料5",
+    "pieceId": "玻璃1",
+    "weight": 98
+  },
+  {
+    "libId": "塑料5",
+    "pieceId": "玻璃2",
+    "weight": 2
+  },
+  {
+    "libId": "塑料6",
+    "pieceId": "玻璃1",
+    "weight": 96
+  },
+  {
+    "libId": "塑料6",
+    "pieceId": "玻璃2",
+    "weight": 4
+  },
+  {
+    "libId": "塑料7",
+    "pieceId": "玻璃1",
+    "weight": 93
+  },
+  {
+    "libId": "塑料7",
+    "pieceId": "玻璃2",
+    "weight": 6
+  },
+  {
+    "libId": "塑料7",
+    "pieceId": "玻璃3",
+    "weight": 1
+  },
+  {
+    "libId": "塑料8",
+    "pieceId": "玻璃1",
+    "weight": 90
+  },
+  {
+    "libId": "塑料8",
+    "pieceId": "玻璃2",
+    "weight": 8
+  },
+  {
+    "libId": "塑料8",
+    "pieceId": "玻璃3",
+    "weight": 2
+  },
+  {
+    "libId": "塑料9",
+    "pieceId": "玻璃1",
+    "weight": 87
+  },
+  {
+    "libId": "塑料9",
+    "pieceId": "玻璃2",
+    "weight": 10
+  },
+  {
+    "libId": "塑料9",
+    "pieceId": "玻璃3",
+    "weight": 3
+  },
+  {
+    "libId": "塑料10",
+    "pieceId": "玻璃1",
+    "weight": 86
+  },
+  {
+    "libId": "塑料10",
+    "pieceId": "玻璃2",
+    "weight": 10
+  },
+  {
+    "libId": "塑料10",
+    "pieceId": "玻璃3",
+    "weight": 4
+  },
+  {
+    "libId": "塑料11",
+    "pieceId": "玻璃1",
+    "weight": 85
+  },
+  {
+    "libId": "塑料11",
+    "pieceId": "玻璃2",
+    "weight": 10
+  },
+  {
+    "libId": "塑料11",
+    "pieceId": "玻璃3",
+    "weight": 5
+  },
+  {
+    "libId": "石头5",
+    "pieceId": "珍珠1",
+    "weight": 100
+  },
+  {
+    "libId": "石头6",
+    "pieceId": "珍珠1",
+    "weight": 98
+  },
+  {
+    "libId": "石头6",
+    "pieceId": "珍珠2",
+    "weight": 2
+  },
+  {
+    "libId": "石头7",
+    "pieceId": "珍珠1",
+    "weight": 96
+  },
+  {
+    "libId": "石头7",
+    "pieceId": "珍珠2",
+    "weight": 4
+  },
+  {
+    "libId": "石头8",
+    "pieceId": "珍珠1",
+    "weight": 93
+  },
+  {
+    "libId": "石头8",
+    "pieceId": "珍珠2",
+    "weight": 6
+  },
+  {
+    "libId": "石头8",
+    "pieceId": "珍珠3",
+    "weight": 1
+  },
+  {
+    "libId": "石头9",
+    "pieceId": "珍珠1",
+    "weight": 90
+  },
+  {
+    "libId": "石头9",
+    "pieceId": "珍珠2",
+    "weight": 8
+  },
+  {
+    "libId": "石头9",
+    "pieceId": "珍珠3",
+    "weight": 2
+  },
+  {
+    "libId": "石头10",
+    "pieceId": "珍珠1",
+    "weight": 87
+  },
+  {
+    "libId": "石头10",
+    "pieceId": "珍珠2",
+    "weight": 10
+  },
+  {
+    "libId": "石头10",
+    "pieceId": "珍珠3",
+    "weight": 3
+  },
+  {
+    "libId": "石头11",
+    "pieceId": "珍珠1",
+    "weight": 86
+  },
+  {
+    "libId": "石头11",
+    "pieceId": "珍珠2",
+    "weight": 10
+  },
+  {
+    "libId": "石头11",
+    "pieceId": "珍珠3",
+    "weight": 4
+  },
+  {
+    "libId": "体力箱1",
+    "pieceId": "体力瓶1",
+    "weight": 40
+  },
+  {
+    "libId": "体力箱1",
+    "pieceId": "体力瓶2",
+    "weight": 30
+  },
+  {
+    "libId": "体力箱1",
+    "pieceId": "体力瓶3",
+    "weight": 20
+  },
+  {
+    "libId": "体力箱1",
+    "pieceId": "体力瓶4",
+    "weight": 10
+  },
+  {
+    "libId": "存钱罐1",
+    "pieceId": "金币1",
+    "weight": 40
+  },
+  {
+    "libId": "存钱罐1",
+    "pieceId": "金币2",
+    "weight": 30
+  },
+  {
+    "libId": "存钱罐1",
+    "pieceId": "金币3",
+    "weight": 20
+  },
+  {
+    "libId": "存钱罐1",
+    "pieceId": "金币4",
+    "weight": 10
+  },
+  {
+    "libId": "宝箱1",
+    "pieceId": "体力瓶1",
+    "weight": 20
+  },
+  {
+    "libId": "宝箱1",
+    "pieceId": "体力瓶2",
+    "weight": 20
+  },
+  {
+    "libId": "宝箱1",
+    "pieceId": "金币1",
+    "weight": 20
+  },
+  {
+    "libId": "宝箱1",
+    "pieceId": "金币2",
+    "weight": 20
+  }
+]

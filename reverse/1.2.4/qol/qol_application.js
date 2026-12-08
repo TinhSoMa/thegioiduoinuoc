@@ -60,6 +60,7 @@ System.register([], function (_export, _context) {
         }
         init(engine) {
           cc = engine;
+          System.import('./qol_dualcombine.js').then(m => m.install(this, engine)).catch(e => console.log('[QOL] dualcombine load error: ' + e));
           this.bindLifecycle();
           cc.game.onPostBaseInitDelegate.add(this.onPostInitBase.bind(this));
           cc.game.onPostSubsystemInitDelegate.add(this.onPostSystemInit.bind(this));

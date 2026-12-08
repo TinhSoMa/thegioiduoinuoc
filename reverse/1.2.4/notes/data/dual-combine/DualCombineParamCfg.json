@@ -1,0 +1,50 @@
+[
+  {
+    "paramName": "棋盘行数",
+    "paramValue": 7
+  },
+  {
+    "paramName": "棋盘列数",
+    "paramValue": 9
+  },
+  {
+    "paramName": "二合仓库初始容量",
+    "paramValue": 5
+  },
+  {
+    "paramName": "二合常规订单刷新间隔",
+    "paramValue": 2
+  },
+  {
+    "paramName": "二合常规订单存储上限",
+    "paramValue": 6
+  },
+  {
+    "paramName": "售卖棋子消耗金币要求",
+    "paramValue": 200
+  },
+  {
+    "paramName": "二合商店刷新价格",
+    "paramValue": 200
+  },
+  {
+    "paramName": "二合商店刷新次数",
+    "paramValue": 5
+  },
+  {
+    "paramName": "限时订单额外金币",
+    "paramValue": 0.5
+  },
+  {
+    "paramName": "限时订单存在时间",
+    "paramValue": 3600
+  },
+  {
+    "paramName": "限时订单数量上限",
+    "paramValue": 1
+  },
+  {
+    "paramName": "二合体力单次购买量",
+    "paramValue": 100
+  }
+]

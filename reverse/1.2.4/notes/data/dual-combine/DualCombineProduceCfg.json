@@ -1,0 +1,330 @@
+[
+  {
+    "produceid": "钩4",
+    "group": "鱼",
+    "libId": "钩4",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "钩5",
+    "group": "鱼|鱼皮",
+    "libId": "钩5",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "钩6",
+    "group": "鱼|鱼皮",
+    "libId": "钩6",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "钩7",
+    "group": "鱼|鱼皮",
+    "libId": "钩6",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "钩8",
+    "group": "鱼|鱼皮",
+    "libId": "钩6",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "钩9",
+    "group": "鱼|鱼皮",
+    "libId": "钩6",
+    "cost": 1,
+    "count": 10,
+    "cd": 0
+  },
+  {
+    "produceid": "钩10",
+    "group": "鱼|鱼皮",
+    "libId": "钩6",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "钩11",
+    "group": "鱼|鱼皮",
+    "libId": "钩6",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "针4",
+    "group": "布",
+    "libId": "针4",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "针5",
+    "group": "布|纸",
+    "libId": "针5",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "针6",
+    "group": "布|纸",
+    "libId": "针6",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "针7",
+    "group": "布|纸",
+    "libId": "针6",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "针8",
+    "group": "布|纸",
+    "libId": "针6",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "针9",
+    "group": "布|纸",
+    "libId": "针6",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "针10",
+    "group": "布|纸",
+    "libId": "针6",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "针11",
+    "group": "布|纸",
+    "libId": "针6",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "金属5",
+    "group": "家具",
+    "libId": "金属5",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "金属6",
+    "group": "家具|玩具",
+    "libId": "金属6",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "金属7",
+    "group": "家具|玩具",
+    "libId": "金属7",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "金属8",
+    "group": "家具|玩具",
+    "libId": "金属7",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "金属9",
+    "group": "家具|玩具",
+    "libId": "金属7",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "金属10",
+    "group": "家具|玩具",
+    "libId": "金属7",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "金属11",
+    "group": "家具|玩具",
+    "libId": "金属7",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "玻璃5",
+    "group": "水",
+    "libId": "玻璃5",
+    "cost": 1,
+    "count": 12,
+    "cd": 0
+  },
+  {
+    "produceid": "塑料5",
+    "group": "水",
+    "libId": "塑料5",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "塑料6",
+    "group": "水",
+    "libId": "塑料5",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "塑料7",
+    "group": "水",
+    "libId": "塑料5",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "塑料8",
+    "group": "水",
+    "libId": "塑料5",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "塑料9",
+    "group": "水",
+    "libId": "塑料5",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "塑料10",
+    "group": "水",
+    "libId": "塑料5",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "塑料11",
+    "group": "水",
+    "libId": "塑料5",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "石头5",
+    "group": "珍珠",
+    "libId": "石头5",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "石头6",
+    "group": "珍珠",
+    "libId": "石头6",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "石头7",
+    "group": "珍珠",
+    "libId": "石头7",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "石头8",
+    "group": "珍珠",
+    "libId": "石头7",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "石头9",
+    "group": "珍珠",
+    "libId": "石头7",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "石头10",
+    "group": "珍珠",
+    "libId": "石头7",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "石头11",
+    "group": "珍珠",
+    "libId": "石头7",
+    "cost": 1,
+    "count": 0,
+    "cd": 0
+  },
+  {
+    "produceid": "体力箱1",
+    "group": "体力",
+    "libId": "体力箱1",
+    "cost": 0,
+    "count": 5,
+    "cd": 0
+  },
+  {
+    "produceid": "存钱罐1",
+    "group": "金币",
+    "libId": "存钱罐1",
+    "cost": 0,
+    "count": 5,
+    "cd": 0
+  },
+  {
+    "produceid": "宝箱1",
+    "group": "",
+    "libId": "宝箱1",
+    "cost": 0,
+    "count": 5,
+    "cd": 0
+  }
+]

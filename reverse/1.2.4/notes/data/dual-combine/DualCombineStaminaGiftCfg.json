@@ -1,0 +1,128 @@
+[
+  {
+    "id": 1000,
+    "isGlobal": "否",
+    "price": 3,
+    "name": "Gói thể lực hợp nhất I",
+    "chargeId": "dual_combinePack_1000",
+    "rewards": [
+      [
+        "DUAL_COMBINE_STAMINA",
+        60
+      ],
+      [
+        "抽卡券",
+        1
+      ],
+      [
+        "RUBY",
+        50
+      ]
+    ]
+  },
+  {
+    "id": 1001,
+    "isGlobal": "否",
+    "price": 6,
+    "name": "Gói thể lực hợp nhất II",
+    "chargeId": "dual_combinePack_1001",
+    "rewards": [
+      [
+        "DUAL_COMBINE_STAMINA",
+        100
+      ],
+      [
+        "抽卡券",
+        3
+      ],
+      [
+        "RUBY",
+        100
+      ]
+    ]
+  },
+  {
+    "id": 1002,
+    "isGlobal": "否",
+    "price": 8,
+    "name": "Gói thể lực hợp nhất III",
+    "chargeId": "dual_combinePack_1002",
+    "rewards": [
+      [
+        "DUAL_COMBINE_STAMINA",
+        150
+      ],
+      [
+        "抽卡券",
+        5
+      ],
+      [
+        "RUBY",
+        150
+      ]
+    ]
+  },
+  {
+    "id": 2000,
+    "isGlobal": "是",
+    "price": 6,
+    "name": "Gói thể lực hợp nhất I",
+    "chargeId": "dual_combinePack_2000",
+    "rewards": [
+      [
+        "DUAL_COMBINE_STAMINA",
+        60
+      ],
+      [
+        "抽卡券",
+        3
+      ],
+      [
+        "RUBY",
+        100
+      ]
+    ]
+  },
+  {
+    "id": 2001,
+    "isGlobal": "是",
+    "price": 12,
+    "name": "Gói thể lực hợp nhất II",
+    "chargeId": "dual_combinePack_2001",
+    "rewards": [
+      [
+        "DUAL_COMBINE_STAMINA",
+        100
+      ],
+      [
+        "抽卡券",
+        5
+      ],
+      [
+        "RUBY",
+        200
+      ]
+    ]
+  },
+  {
+    "id": 2002,
+    "isGlobal": "是",
+    "price": 18,
+    "name": "Gói thể lực hợp nhất III",
+    "chargeId": "dual_combinePack_2002",
+    "rewards": [
+      [
+        "DUAL_COMBINE_STAMINA",
+        150
+      ],
+      [
+        "抽卡券",
+        10
+      ],
+      [
+        "RUBY",
+        300
+      ]
+    ]
+  }
+]

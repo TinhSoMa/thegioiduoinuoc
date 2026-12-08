@@ -3,7 +3,8 @@
 ## What this is
 - Git repo initialized; tracked files are docs, QoL sources, extractor, and extraction manifest. Game binaries stay local.
 - Primary artifact: `apk/Thế giới nước sinh tồn_1.2.4.apks` (~552 MiB), a `.apks` Android split-APK bundle (ZIP) for app version 1.2.4.
-- Derived QoL releases: `apk/qol_mod_1.2.4_v3/` and `apk/TheGioiNuocSinhTon_1.2.4_QOL_x86_64_v3.zip`; v4 is source-only hot-update so far.
+- Current install strategy: original `kangame`-signed APK plus root hot-update QoL. `CN=QOL` APKs break Google/Facebook/EWan login and account linking, so do not install them over the official app.
+- Derived QoL releases: `apk/qol_mod_1.2.4_v3/` and `apk/TheGioiNuocSinhTon_1.2.4_QOL_x86_64_v3.zip`; v4 is source-only hot-update so far. These are historical.
 - Derived reverse-engineering workspace: `reverse/` (see below).
 - `apk/.thumbnails/` is file-manager metadata; ignore it.
 
@@ -30,6 +31,7 @@ Read these first:
 - `reverse/1.2.4/normalized/BuildingProduceParamCfg.json` — queue/auto params.
 - `reverse/1.2.4/normalized/config_index.json` — config asset name to source mapping.
 - `reverse/1.2.4/notes/factory-logic.md` — factory/production logic, flow, risks, test notes.
+- `reverse/1.2.4/notes/dual-combine-logic.md` — DualCombine / Hợp Nhất logic, enums, config, runtime snapshot; config data in `notes/data/dual-combine/`.
 - `reverse/1.2.4/qol/qol_application.js` — canonical QoL source; edit this file, use Git for history (v2-v4 kept as history).
 
 Commands:
@@ -43,9 +45,23 @@ Commands:
 - Only `x86_64` native ABI is present; physical ARM devices are unsupported.
 - Install with `bundletool install-apks --apks="<path>"`, or unzip and `adb install-multiple` all splits.
 
+## Install / login state (current)
+- Installed app is the original `kangame`-signed bundle, not a QoL-signed APK. Package `com.thegioinuoc.vn`, `versionName=1.2.4`, `versionCode=14`.
+- Official cert SHA256: `E1113BEC9C8C1D238157D865C296B5BE5DEAE46FD982A51CD8F62D464121741A`.
+- Previous QoL cert (`F0:E3:94:BE...`) caused Google/Facebook/EWan login and account-linking failures; do not install `CN=QOL` APKs over the official app.
+- Guest role survived reinstall/restore: nickname `Thiên Đài8839`, `playerId=24299738708839`, level 10, `mainlineStage=34`, `newRole=false`; openId `179663649509501192122565`.
+- User confirmed account link completed; native logs show `BindActivity`/`UserCenterActivity` opening and returning to `AppActivity`, then successful login with the same role. `_SDK_onLoginSuccess.isAuth` remained `false`, so do not use that flag alone as link proof.
+- Official hot-update downloaded to `/data/data/com.thegioinuoc.vn/files/gx_game_hotupdate/` is `1.4.6.26` (`assets/`, `project.manifest`, `src/settings.json`, `src/chunks/bundle.js`).
+- Migration backup: `C:\Users\congt\AppData\Local\Temp\opencode\tgdn_loginfix_backup_20261208_081247\` (CE/DE/external app data, old QoL/hot-update, screenshots, full VM `LDPlayer_full_before_official.ldbk`).
+- QoL rollback: delete `/data/data/com.thegioinuoc.vn/files/gx_game_hotupdate/application.js`, force-stop, then reopen. No official hot-update file is overwritten.
+
 ## QoL current state (canonical)
-- Source: `reverse/1.2.4/qol/qol_application.js`; 44,361 bytes; SHA256 `54D3A5C1268D2CEFB4A2BC28072A1F14827496FE9F22F333954E8C2D3DEC9497`; `node --check` passes. v5/v6 files were folded into this canonical file.
-- Features: `AUTO CHẾ ĐỘ` menu; `AUTO` manufacturing for all factory types; `AUTO ẢI` for mainline stages; mobile-only, no keyboard shortcuts.
+- Source: `reverse/1.2.4/qol/qol_application.js`; 44,507 bytes; SHA256 `6E6194F5805C500651B1E48D19E8B8C47788108D49FDF4B2BA58F5FD08B31EEF`; `node --check` passes. v5/v6 files were folded into this canonical file.
+- DualCombine feature: `reverse/1.2.4/qol/qol_dualcombine.js`; 27,436 bytes; SHA256 `2AA3A971327B908D8CCC4ECB74E92422150088ACFD25895329459184A78CAC7A`; `node --check` passes. Producer selection is weighted from `produceLibEntries`.
+- Loader: one line in `Application.init(engine)` after `cc = engine;`: `System.import('./qol_dualcombine.js').then(m => m.install(this, engine)).catch(e => console.log('[QOL] dualcombine load error: ' + e));`
+- Features: `AUTO CHẾ ĐỘ` menu; `AUTO` manufacturing for all factory types; `AUTO ẢI` for mainline stages; `AUTO GHÉP` for DualCombine; mobile-only, no keyboard shortcuts.
+- `AUTO GHÉP`: client-side, OFF by default, session-only; merges pieces, submits completed orders, and produces missing demanded pieces. Limited orders first; `HALF_LOCKED` targets preferred; cleanup-merges unrelated duplicates when there are no active orders or the board is near-full (`emptyCount <= 2`); breaks demand only when full (`emptyCount === 0`); tick 100 ms, merge gap 0 ms, next merge scheduled immediately after response; runtime merges ~137-179 ms including server RTT; producer selection uses weighted output × `2^-chain-depth` and targets only missing demand; respects level/stock/stamina/empty-cell and pending requests; never buys, sells, or takes chest.
+- `AUTO GHÉP` deployment: both `application.js` and `qol_dualcombine.js` in `/data/data/com.thegioinuoc.vn/files/gx_game_hotupdate/`, owner `10083:10083`, mode `600`, SELinux `u:object_r:app_data_file:s0:c83,c256,c512,c768`; missing categories prevented module load. Latest pre-update backup `/sdcard/Download/qol_dualcombine_before_20261208_mergefast.js`.
 - Manufacturing respects building level, queue cap 6, stock cap, resources, and pending reservations; default `LOW>HIGH`; never calls `buyProducts`; auto-collect every 8 s.
 - `AUTO ẢI`: client-side, OFF by default, session-only marker `QOL_STAGE_AUTO`; enables in stage scene, battle scene, win popup, or fail popup; tick every 1 s.
 - Auto does not wait for the official 5 s countdown. On win popup it immediately calls the popup's `_onBtnNextLevel()` (stop timer + `_exitPop(true)`) and guards against duplicate requests for 10 s.
@@ -53,18 +69,22 @@ Commands:
 - Never claims pirate rewards or auto-switches scenes; stops on defeat, level gate, leaving stage context, missing config, or manual popup-off.
 - Stage context check includes `SceneType.Stage`, `STAGE_BATTLE_WIN_POP`, `BATTLE_FAILED_POP`, and `SceneType.Battle` with a MainLine battle. Early game uses the pirate-progress StageView; `gotPirateEvent=false` is normal and must not block auto.
 - QoL marks `stagePending` during the popup and allows an 8 s scene-transition grace, so it does not clear `AUTO_STATE_BATTLE` while loading. If the next request stalls, QoL starts the next fight after 15 s.
-- Deployed by root hot-update, not re-signed APK: `/data/data/com.thegioinuoc.vn/files/gx_game_hotupdate/application.js`, owner `10082:10082`, mode `600`. v3 remains embedded as fallback.
-- Pre-v6 app-data backup: `/sdcard/Download/tgdn_before_v6_20261208_000845.tar.gz` (~99 MB). Pre-v4 backup kept.
-- Verified on LDPlayer `emulator-5554`: canonical source loads; Q menu at design top-right (tap ~`984,300` physical); enable from pirate-progress StageView; auto-skipped stages 19-32 as soon as the skip button appeared; immediate next-stage worked; turned auto off mid-battle at ải 32 (`stage auto off`). Earlier stage-8 run stopped with `thua ải 8`.
+- Deployed by root hot-update over official `1.4.6.26`, not by re-signed APK: `/data/data/com.thegioinuoc.vn/files/gx_game_hotupdate/application.js`, owner `10083:10083`, mode `600`, SELinux `app_data_file`. File hash matches source; `application.js` was absent before deployment and no official file was overwritten.
+- Pre-v6 app-data backup: `/sdcard/Download/tgdn_before_v6_20261208_000845.tar.gz` (~99 MB). Pre-v4 and login-fix backups kept.
+- Verified on official app / LDPlayer `emulator-5554`: QoL loads and builds menu; Q icon at physical `~986,285`; menu opens/closes; auto produced across `食品厂`, `切鱼厂`, `海水厂`, `材料厂`, `服装厂`; auto turned OFF cleanly; login still succeeded with same guest role/openId.
+- `AUTO GHÉP` runtime verified in DualCombine after 0.1 s/weighted-producer update: logs show `auto on`, produce, and merges (including `HALF_LOCKED` targets); merge RTT was 136-179 ms, with back-to-back merges ~0.16-0.25 s; earlier verification also covered cleanup progression, `submit request 267`, and `submit order 267 slot 2`. `auto off` stopped actions; no `api load error`, merge/produce error, or tick exceptions. Guide mode (`_isGuiding`) intentionally skips auto; menu shows `AUTO GHÉP: BẬT (GUIDE/WAIT/TOUCH)` when paused.
+- Current LDPlayer state: DualCombine is active; auto was left OFF after verification; tutorial is not blocking auto.
+- Previous canonical test: auto-skipped stages 19-32 as soon as the skip button appeared; immediate next-stage worked; manual off mid-battle at ải 32 (`stage auto off`). Latest deploy only confirmed `stage api ready`, not a full auto-stage run.
 - Mock test: `C:\Users\congt\AppData\Local\Temp\opencode\tgdn_124\test_stage_v6.js`; passes gate, pirate-panel allow, leave-stage stop, level gate, failure stop, win-popup immediate next/off, start fight, battle wait, battle skip, enable-at-win-popup, next-stage fallback, battle-context wait.
-- APK packaging deferred; keystore password unknown.
+- DualCombine mock test: `C:\Users\congt\AppData\Local\Temp\opencode\tgdn_124\test_dualcombine_v1.js`; 21/21 pass, including weighted producer/depth preference and missing-demand-only targeting.
+- Do not package/install a `CN=QOL` APK; current supported path is official APK plus root hot-update. Keystore password remains unknown.
 
 ## QoL v4 state
 - Source: `reverse/1.2.4/qol/qol_application_v4.js`; 28,683 bytes; SHA256 `fa66d065224cd8b430dd980a05d7d91c444d0ab948b079d2358df3e856d5ee3c`; `node --check` passes.
 - Features: `COLLECT ALL`; `AUTO PRODUCE` for all regular factory types via `isFactory()`; default `LOW>HIGH`; `ORDER` toggles `HIGH>LOW`; auto-collect every 8 s; client-side and OFF by default.
 - Auto respects building level, queue cap 6, stock cap, current resources, and in-flight pending reservations; it never calls `buyProducts`.
 - Auto pauses while the app is hidden and skips starts while official `autoProduceForever` / `autoProduceEndTime` is active.
-- Deployed by root hot-update, not re-signed APK: `/data/data/com.thegioinuoc.vn/files/gx_game_hotupdate/application.js`, owner `10082:10082`, mode `600`. v3 remains embedded as fallback.
+- Historical: deployed by root hot-update, not re-signed APK: `/data/data/com.thegioinuoc.vn/files/gx_game_hotupdate/application.js`, owner `10082:10082`, mode `600`; v3 was embedded as fallback at the time. Superseded by canonical.
 - Pre-v4 app-data backup: `/sdcard/Download/tgdn_before_v4_20261207_223640.tar.gz` (~95 MB).
 - Verified on LDPlayer `emulator-5554`: v4 loads; UI/menu; `食品厂 -> 烤鱼`; `切鱼厂 -> 生鱼片`; `海水厂 -> 淡水`; 6 starts per factory; auto-collect/restart; app-hidden pause (device 22:45:03-22:46:43, no starts).
 - `pickRecipe` order verified with a Node mock: LOW picks L1, HIGH picks L5. On-device higher-level recipe selection was not observed because tested factories only exposed L1.
@@ -73,7 +93,7 @@ Commands:
 ## QoL v3 state
 - Final package: `apk/qol_mod_1.2.4_v3/` and `apk/TheGioiNuocSinhTon_1.2.4_QOL_x86_64_v3.zip`.
 - ZIP SHA256: `4CFE6714FB030A4BF329125B732AAF804442FAC7D140D07F4C049E4BEC5AE353`.
-- 5 APKs re-signed with `CN=QOL`; install requires `-i com.android.vending`.
+- 5 APKs re-signed with `CN=QOL`; historical only. Do not install over the official app: login/account linking breaks.
 - Features: `COLLECT ALL`; continuous `AUTO COOK` for `食品厂` / `食品厂B` only; no paid auto bypass; auto is client-side and OFF by default.
 - Auto respects level, queue cap 6, stock cap, and current resources; it never calls `buyProducts`.
 - V3-era test caveat: food factory was absent then; v4 later verified the `食品厂` path. Kept as historical v3 state.
