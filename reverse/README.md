@@ -28,6 +28,7 @@ reverse\
     notes\
       factory-logic.md
     qol\
+      qol_application.js
       qol_application_v2.js
       qol_application_v3.js
       qol_application_v4.js
@@ -59,9 +60,11 @@ reverse\
   `1.2.4\normalized\config_index.json`
 - Ghi chú logic xưởng:
   `1.2.4\notes\factory-logic.md`
-- Source QoL hiện tại:
-  `1.2.4\qol\qol_application_v4.js`
-- Source QoL cũ (fallback):
+- Source QoL hiện tại (canonical):
+  `1.2.4\qol\qol_application.js`
+- Lịch sử QoL:
+  Git history (v2-v4 giữ làm mốc cũ)
+- Fallback đã ký:
   `1.2.4\qol\qol_application_v3.js`
 
 Nên tìm trong `pretty\index.pretty.js` hoặc `extracted\assets\assets\main\index.js`
