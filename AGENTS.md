@@ -4,6 +4,7 @@
 - Git repo initialized; tracked files are docs, QoL sources, extractor, and extraction manifest. Game binaries stay local.
 - Primary artifact: `apk/Thế giới nước sinh tồn_1.2.4.apks` (~552 MiB), a `.apks` Android split-APK bundle (ZIP) for app version 1.2.4.
 - Current install strategy: original `kangame`-signed APK plus root hot-update QoL. `CN=QOL` APKs break Google/Facebook/EWan login and account linking, so do not install them over the official app.
+- Long-term update-enabled QoL APK: `apk/TheGioiNuocSinhTon_1.2.4_QOL_universal_longterm.apk`; it keeps QoL in packaged `application.js` while allowing the official hot-update. Tested on LDPlayer to `1.4.7`; installed on A53 ARM64 with QoL, and user reports Google login success.
 - Derived QoL releases: `apk/qol_mod_1.2.4_v3/` and `apk/TheGioiNuocSinhTon_1.2.4_QOL_x86_64_v3.zip`; v4 is source-only hot-update so far. These are historical.
 - Derived reverse-engineering workspace: `reverse/` (see below).
 - `apk/.thumbnails/` is file-manager metadata; ignore it.
@@ -25,6 +26,7 @@
 - Full `split_IT` asset pack is **not** extracted: 11,090 files / ~849 MB. Images/audio/prefabs are omitted by design.
 
 Read these first:
+- `APK_QOL_HOTUPDATE_PLAYBOOK.md` — reusable process for update-enabled QoL APKs, hot-update manifests, signing, install-over, and Google login.
 - `reverse/1.2.4/pretty/index.pretty.js` — formatted game bundle (`assets/main/index.js`).
 - `reverse/1.2.4/pretty/bundle.pretty.js` — formatted support bundle/ProtocolCodec.
 - `reverse/1.2.4/normalized/BuildingProduceCfg.json` — factory recipes.

@@ -11,6 +11,7 @@ Remote: `https://github.com/TinhSoMa/thegioiduoinuoc.git`
 ## Layout
 
 - `AGENTS.md` — workspace rules, verified facts, and current QoL state.
+- `APK_QOL_HOTUPDATE_PLAYBOOK.md` — reusable QoL APK + hot-update + signing + Google login playbook.
 - `reverse/README.md` — reverse-engineering workspace usage.
 - `reverse/tools/extract_selected.py` — selected-file extractor for the `.apks` bundle.
 - `reverse/1.2.4/notes/factory-logic.md` — factory/production logic notes.
