@@ -40,17 +40,17 @@ The extractor reads `split_IT.apk` directly from the `.apks` bundle and does not
 
 Source: `reverse/1.2.4/qol/qol_application.js`
 
-- `AUTO CHẾ ĐỘ` menu; `AUTO` manufacturing for all factory types; `AUTO ẢI` for mainline stages; `AUTO GHÉP` for DualCombine.
+- `AUTO CHẾ ĐỘ` menu; `AUTO` manufacturing for all factory types; `AUTO ẢI` for mainline stages; `AUTO GHÉP` for DualCombine; `AUTO THÀNH TRÌ` for World City War.
 - Manufacturing respects level, queue cap 6, stock cap, resources, and pending reservations; default `LOW>HIGH`; auto-collect every 8 s.
 - `AUTO ẢI` immediately skips the win-popup countdown and requests the next stage; works from stage/battle/win/fail popup, and does not claim pirate rewards or switch scenes by itself.
-- `AUTO GHÉP` merges pieces, submits completed orders, and produces missing demanded pieces; limited orders first, `HALF_LOCKED` targets preferred; cleanup-merges unrelated duplicates when there are no orders or the board is near-full (`emptyCount <= 2`); breaks demand only when full; 100 ms tick with 0 ms merge gap and immediate next tick after response; weighted producer selection; never buys, sells, or takes chest.
+- `AUTO GHÉP` merges pieces, submits completed orders, and produces missing demanded pieces; limited orders first, `HALF_LOCKED` targets preferred; cleanup-merges unrelated duplicates when there are no orders or the board is near-full (`emptyCount <= 2`); breaks demand only when full; 100 ms tick with 0 ms merge gap and immediate next tick after response; production minimum gap 100 ms plus 50 ms server-CD margin, no post-success response delay; runtime produce ~165-200 ms and merges 136-306 ms; weighted producer selection; never buys, sells, or takes chest.
 - During battle, auto presses the game's skip button as soon as it becomes visible; it respects the normal 10 s MainLine wait and does not use the button when hidden (for example, ải 5).
 - Stops on defeat, level gate, leaving stage context, missing config, or manual popup-off.
 - Mobile-only, no keyboard shortcuts; client-side and OFF by default.
-- Deployed via root hot-update over the official app's `1.4.6.26` hot-update at `/data/data/com.thegioinuoc.vn/files/gx_game_hotupdate/`, with both `application.js` and `qol_dualcombine.js`, preserving app data. No APK package needed.
-- Rollback: delete `application.js` and `qol_dualcombine.js`, force-stop the app, and reopen. Official hot-update files are not overwritten.
+- Deployed via root hot-update over the official app's `1.4.6.26` hot-update at `/data/data/com.thegioinuoc.vn/files/gx_game_hotupdate/`, with `application.js`, `qol_dualcombine.js`, and `qol_citywar.js`, preserving app data. No APK package needed.
+- Rollback: delete `application.js`, `qol_dualcombine.js`, and `qol_citywar.js`, force-stop the app, and reopen. Official hot-update files are not overwritten.
 
-Verified on the official app / LDPlayer `emulator-5554`: QoL loads and builds its menu; login succeeds with the same guest role/openId after account linking; auto production worked across `食品厂`, `切鱼厂`, `海水厂`, `材料厂`, `服装厂`; auto turned OFF cleanly. Auto-stage was previously verified (stages 19-32, immediate next-stage). `AUTO GHÉP` produced, merged (including `HALF_LOCKED` targets), cleanup-merged unrelated duplicates, and submitted DualCombine order `267`; after the 0.1 s/weighted-producer update, merge RTT was 136-179 ms with back-to-back merges ~0.16-0.25 s, and `auto off` stopped actions with no API/tick errors. Guide mode intentionally pauses auto and the menu shows `(GUIDE/WAIT/TOUCH)`.
+Verified on the official app / LDPlayer `emulator-5554`: QoL loads and builds its menu; login succeeds with the same guest role/openId after account linking; auto production worked across `食品厂`, `切鱼厂`, `海水厂`, `材料厂`, `服装厂`; auto turned OFF cleanly. Auto-stage was previously verified (stages 19-32, immediate next-stage). `AUTO GHÉP` produced, merged (including `HALF_LOCKED` targets), cleanup-merged unrelated duplicates, and submitted DualCombine orders for slots 1 and 2; after the 100 ms production update, consecutive produce was ~165-200 ms, merges were 136-306 ms, longer gaps only appeared when merges/submits interleaved, and `auto off` stopped actions with no API/tick errors. Guide mode intentionally pauses auto and the menu shows `(GUIDE/WAIT/TOUCH)`.
 
 Migration/login backup and full VM rollback: `C:\Users\congt\AppData\Local\Temp\opencode\tgdn_loginfix_backup_20261208_081247\`. See `AGENTS.md` for cert fingerprints, guest IDs, and current install state.
 

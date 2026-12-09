@@ -11,15 +11,16 @@
   `DualCombineUtil.info` và `ConfigManager`; sau đó đã gỡ diagnostic và khôi phục QoL canonical.
 - QoL canonical đã khôi phục và xác minh:
   - `reverse/1.2.4/qol/qol_application.js`
-  - 44.507 bytes, SHA256 `6E6194F5805C500651B1E48D19E8B8C47788108D49FDF4B2BA58F5FD08B31EEF`
+  - 44.645 bytes, SHA256 `437702C0AF847819AE0EDC4F79E09DBE38BE2142A3639D974A5E4D3D2D5A6BC4`
   - Feature DualCombine: `reverse/1.2.4/qol/qol_dualcombine.js`
-  - 27.436 bytes, SHA256 `2AA3A971327B908D8CCC4ECB74E92422150088ACFD25895329459184A78CAC7A`
+  - 27.833 bytes, SHA256 `BA7AC9926BA3A18C62907C007AF9669A0941BDCC43FB657777CBC0E800A359B4`
   - AUTO GHÉP fallback: ghép cặp trùng khi không có đơn hoặc bàn gần đầy (`emptyCount <= 2`); phá demand chỉ khi bàn đầy (`emptyCount === 0`); ưu tiên `safeHalf > safeNormal > cleanNormal > breakHalf > breakNormal`.
-  - Tick 100 ms; merge gap 0 ms và tick kế tiếp được hẹn ngay sau phản hồi; merge thực tế ~137-179 ms gồm RTT server; submit chờ 800 ms rồi 500 ms sau phản hồi.
+  - Tick 100 ms; merge gap 0 ms và tick kế tiếp được hẹn ngay sau phản hồi; merge thực tế ~136-306 ms gồm RTT server; sản xuất tối thiểu 100 ms cộng 50 ms margin CD server, không chờ sau phản hồi thành công; sản xuất liên tiếp thực tế ~165-200 ms, dài hơn khi xen merge/submit; submit chờ 800 ms rồi 500 ms sau phản hồi.
   - Producer selection: chỉ target demand còn thiếu; score = `weight × 2^-chain-depth` (weight từ `produceLibEntries`) × shortage/order priority.
   - Device: `/data/data/com.thegioinuoc.vn/files/gx_game_hotupdate/`
   - Owner `u0_a83:u0_a83`, mode `600`, SELinux `u:object_r:app_data_file:s0:c83,c256,c512,c768`; thiếu category khiến module không load.
   - Log khởi động lại xác nhận `[QOL] application.js loaded (canonical)` và `[QOL-DC] installed`.
+  - Backup trước thay đổi production pacing: `/sdcard/Download/qol_dualcombine_before_produce100_20261209.js` (27.436 bytes).
 - Config snapshot đã lưu tại `notes/data/dual-combine/`.
 - Runtime snapshot bên dưới là của tài khoản `BéNgọc` (level 21, `mainlineStage=174`),
   chỉ dùng để đối chiếu shape dữ liệu; không phải dữ liệu cố định của game.
@@ -404,7 +405,7 @@ Shape một cell:
   `application.js` canonical và xoá log trên device.
 - Kiểm tra QoL canonical sau khi xong:
   `sha256sum /data/data/com.thegioinuoc.vn/files/gx_game_hotupdate/application.js`
-  phải trả `6e6194f5...08b31eef`; `qol_dualcombine.js` phải trả `2aa3a971...78cac7a`.
+  phải trả `437702c0...d2d5a6bc4`; `qol_dualcombine.js` phải trả `ba7ac992...0a359b4`.
 
 ## 15. Nguồn tham chiếu
 

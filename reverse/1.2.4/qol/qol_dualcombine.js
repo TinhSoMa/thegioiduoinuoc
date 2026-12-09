@@ -6,9 +6,11 @@ System.register([], function (_export, _context) {
   var CELL_UNLOCKED = 2;
   var ORDER_LIMITED = 1;
   var UISCENE_DUAL_COMBINE = 18;
-  var NEAR_FULL_EMPTY_CELLS = 2;
   var TICK_MS = 100;
   var MERGE_GAP_MS = 0;
+  var PRODUCE_MIN_GAP_MS = 100;
+  var PRODUCE_RESPONSE_GAP_MS = 0;
+  var PRODUCE_CD_MARGIN_MS = 50;
   var API_URLS = [
     'chunks:///_virtual/DualCombineUtil.ts',
     'chunks:///_virtual/BSEntry.ts',
@@ -262,7 +264,7 @@ System.register([], function (_export, _context) {
     var demand = buildDemand(list);
     var weight = buildWeight(list);
     var emptyCount = countEmptyUnlockedCells(cells);
-    var allowCleanup = list.length === 0 || emptyCount <= NEAR_FULL_EMPTY_CELLS;
+    var allowCleanup = true;
     var allowBreak = emptyCount === 0;
     var safeHalf = [];
     var safeNormal = [];
@@ -402,6 +404,35 @@ System.register([], function (_export, _context) {
       }
     }
     return best;
+  }
+
+  function shouldStopForNoStamina(cells, orders, producible, canProduce, nowSec) {
+    var list = activeOrders(orders, nowSec);
+    if (!list.length) return false;
+    var counts = unlockedCounts(cells);
+    var demand = buildDemand(list);
+    var hasNeed = false;
+    for (var id in demand) {
+      if (!Object.prototype.hasOwnProperty.call(demand, id)) continue;
+      if ((demand[id] || 0) > (counts[id] || 0)) {
+        hasNeed = true;
+        break;
+      }
+    }
+    if (!hasNeed) return false;
+
+    var sawProducer = false;
+    for (var i = 0; i < cells.length; i++) {
+      var cell = cells[i];
+      if (cellState(cell) !== CELL_UNLOCKED) continue;
+      var producerId = idOfCell(cell);
+      if (!producerId) continue;
+      var entries = producible(producerId) || [];
+      if (!entries.length) continue;
+      sawProducer = true;
+      if (canProduce(producerId)) return false;
+    }
+    return sawProducer;
   }
 
   var apiPromise = null;
@@ -574,6 +605,20 @@ System.register([], function (_export, _context) {
     }
   };
 
+  DualCombineController.prototype.stopAuto = function (reason) {
+    if (!this.enabled) return;
+    this.enabled = false;
+    this.pauseReason = '';
+    this.clearPending();
+    if (this.scheduledTick) {
+      clearTimeout(this.scheduledTick);
+      this.scheduledTick = null;
+    }
+    this.busyUntil = Date.now();
+    this.refreshMenuButton();
+    log('auto off (' + reason + ')');
+  };
+
   DualCombineController.prototype.clearPending = function () {
     if (!this.pending) return;
     var pending = this.pending;
@@ -683,35 +728,37 @@ System.register([], function (_export, _context) {
       return;
     }
 
-    var producer = findProducer(
-      cells,
-      orders,
-      getPiece,
-      function (id) {
-        var entries = safe(function () {
-          return api.util.produceLibEntries(id);
-        }, null);
-        if (!entries || !entries.length) {
-          entries = safe(function () {
-            return api.util.produciblePieces(id);
-          }, []);
-        }
-        return entries;
-      },
-      function (id) {
-        return safe(function () {
-          return api.util.hasEnoughStaminaToProduce(id);
-        }, false);
-      },
-      function (cell, id) {
-        if ((self.produceReady[cell.cellId] || 0) > Date.now()) return true;
-        var item = view._boardItemMap && view._boardItemMap.get(cell.cellId);
-        if (item && item.isInProduceCd && item.isInProduceCd()) return true;
-        return false;
-      },
-      nowSec
-    );
-    if (producer) this.doProduce(api, view, producer, now);
+    var producible = function (id) {
+      var entries = safe(function () {
+        return api.util.produceLibEntries(id);
+      }, null);
+      if (!entries || !entries.length) {
+        entries = safe(function () {
+          return api.util.produciblePieces(id);
+        }, []);
+      }
+      return entries;
+    };
+    var canProduce = function (id) {
+      return safe(function () {
+        return api.util.hasEnoughStaminaToProduce(id);
+      }, false);
+    };
+    var isCooling = function (cell, id) {
+      if ((self.produceReady[cell.cellId] || 0) > Date.now()) return true;
+      var item = view._boardItemMap && view._boardItemMap.get(cell.cellId);
+      if (item && item.isInProduceCd && item.isInProduceCd()) return true;
+      return false;
+    };
+
+    var producer = findProducer(cells, orders, getPiece, producible, canProduce, isCooling, nowSec);
+    if (producer) {
+      this.doProduce(api, view, producer, now);
+      return;
+    }
+    if (shouldStopForNoStamina(cells, orders, producible, canProduce, nowSec)) {
+      this.stopAuto('NO_STAMINA');
+    }
   };
 
   DualCombineController.prototype.doSubmit = function (api, view, model, order, now) {
@@ -792,7 +839,7 @@ System.register([], function (_export, _context) {
     var cd = safe(function () {
       return Number(api.util.produceCd(producer.producerId)) || 0;
     }, 0);
-    this.produceReady[producer.cellId] = now + Math.max(2000, cd * 1000 + 1000);
+    this.produceReady[producer.cellId] = now + Math.max(PRODUCE_MIN_GAP_MS, cd * 1000 + PRODUCE_CD_MARGIN_MS);
     try {
       api.util.produce({ cellId: producer.cellId }, function (res) {
         self.endRequest(view, token);
@@ -821,11 +868,13 @@ System.register([], function (_export, _context) {
           }
         }
         self.actionCount++;
-        self.busyUntil = Date.now() + 150;
+        self.busyUntil = Date.now() + PRODUCE_RESPONSE_GAP_MS;
         log('produce ' + producer.cellId + ' for ' + producer.targetId);
+        self.scheduleTick(PRODUCE_RESPONSE_GAP_MS);
       });
     } catch (e) {
       this.endRequest(view, token);
+      delete this.produceReady[producer.cellId];
       this.busyUntil = now + 3000;
       this.lastError = String(e);
       log('produce error ' + e);
@@ -873,6 +922,9 @@ System.register([], function (_export, _context) {
     CELL_LOCKED: CELL_LOCKED,
     CELL_HALF_LOCKED: CELL_HALF_LOCKED,
     CELL_UNLOCKED: CELL_UNLOCKED,
+    PRODUCE_MIN_GAP_MS: PRODUCE_MIN_GAP_MS,
+    PRODUCE_RESPONSE_GAP_MS: PRODUCE_RESPONSE_GAP_MS,
+    PRODUCE_CD_MARGIN_MS: PRODUCE_CD_MARGIN_MS,
     collectCells: collectCells,
     idOfPiece: idOfPiece,
     unlockedCounts: unlockedCounts,
@@ -883,6 +935,7 @@ System.register([], function (_export, _context) {
     findSubmitOrder: findSubmitOrder,
     findMerge: findMerge,
     findProducer: findProducer,
+    shouldStopForNoStamina: shouldStopForNoStamina,
     leadsToDemand: leadsToDemand
   });
 
