@@ -61,6 +61,7 @@ System.register([], function (_export, _context) {
         init(engine) {
           cc = engine;
           System.import('./qol_dualcombine.js').then(m => m.install(this, engine)).catch(e => console.log('[QOL] dualcombine load error: ' + e));
+          System.import('./qol_citywar.js').then(m => m.install(this, engine)).catch(e => console.log('[QOL] citywar load error: ' + e));
           this.bindLifecycle();
           cc.game.onPostBaseInitDelegate.add(this.onPostInitBase.bind(this));
           cc.game.onPostSubsystemInitDelegate.add(this.onPostSystemInit.bind(this));
@@ -294,7 +295,7 @@ System.register([], function (_export, _context) {
             this.dimNode = dim;
 
             const pw = 380;
-            const ph = 560;
+            const ph = 640;
             const panel = new cc.Node('QOL_MENU_ROOT');
             const panelUt = panel.addComponent(cc.UITransform);
             panelUt.setContentSize(pw, ph);
