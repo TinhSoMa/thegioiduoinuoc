@@ -182,9 +182,9 @@ Các file cần có trong APK:
 
 Hash canonical của game này:
 
-- `application.js`: `437702C0AF847819AE0EDC4F79E09DBE38BE2142A3639D974A5E4D3D2D5A6BC4`
+- `application.js`: `47663CC741128F7F8B88BE9361457A7311E0AE7430403C38F46E6FD614479719`
 - `qol_dualcombine.js`: `59E8967F066DDEFC9ECF1DA105F518F0D1442F06D376D4C084FE586DC916FE1F`
-- `qol_citywar.js`: `DE3A3CE0C43B4073FBBBD10F10B97FCFABFC6355A5CF3D844D22545646B70247`
+- `qol_citywar.js`: `742A79ED3ABCF7A875243A532E017DA448724CA57336B0871B598BDDB53BC820`
 
 ## 5. Cài và test
 
@@ -370,3 +370,82 @@ Mỗi khi game update:
 - Không ghi mật khẩu keystore vào tài liệu; dùng biến môi trường.
 - Không cài APK `CN=QOL` đè lên app official nếu cần login.
 - Giữ backup app data/hot-update trước khi test thay đổi lớn.
+
+## 12. Đóng gói APK QoL hiện tại trên Windows
+
+### 12.1. Cách đóng gói
+
+Script đóng gói nằm tại `reverse/tools/build_qol_apk.ps1`. Script dùng APK update-enabled đã có làm đầu vào, tạo một bản sao tạm, thay các entry sau bằng nguồn QoL hiện tại, rồi căn chỉnh và ký:
+
+- `assets/application.js` ← `reverse/1.2.4/qol/qol_application.js`
+- `assets/qol_production.js` ← `reverse/1.2.4/qol/qol_production.js`
+- `assets/qol_dualcombine.js` ← `reverse/1.2.4/qol/qol_dualcombine.js`
+- `assets/qol_citywar.js` ← `reverse/1.2.4/qol/qol_citywar.js`
+- `assets/qol_pirate.js` ← `reverse/1.2.4/qol/qol_pirate.js`
+- `assets/qol_radar.js` ← `reverse/1.2.4/qol/qol_radar.js`
+
+Script kiểm tra `assets/assets/main/index.js` trong APK đầu vào trùng với bản stock ở `reverse/1.2.4/extracted/`; đồng thời xác nhận `project.manifest` và `version.manifest` không quản lý `application.js`. Script giữ nguyên stock bundle và manifest update. Sau khi ký, nó xác minh chữ ký, zip alignment và hash của từng entry QoL. Nó không sửa `.apks` gốc hay APK đầu vào.
+
+### 12.2. Cài công cụ
+
+- Cần Windows PowerShell 7, Java `keytool`, và Android SDK Build Tools có `zipalign.exe` cùng `apksigner.bat`.
+- Build Tools `37.0.0` đã được tải từ kho Android chính thức và đặt cục bộ tại `apk/.local-build-tools/android-37.0/` trong workspace dùng để tạo bản bên dưới.
+- Nếu thư mục công cụ không có trên máy khác, cài Android SDK Build-Tools bằng Android Studio SDK Manager, rồi truyền thư mục chứa `zipalign.exe`/`apksigner.bat` qua `-ToolsDir`.
+- Không đưa `apk/.local-build-tools/` vào Git. `.gitignore` có thể được thay đổi trong workspace; trước khi `git add`, kiểm tra `git status` và chỉ thêm đúng file nguồn/tài liệu cần thiết.
+
+### 12.3. Tạo keystore riêng (nếu chưa có)
+
+Không dùng mật khẩu trực tiếp trong câu lệnh. `keytool` sẽ hỏi mật khẩu trong terminal:
+
+```powershell
+& "D:\Program Files\Java\jdk-21.0.7\bin\keytool.exe" -genkeypair `
+  -alias qol `
+  -keyalg RSA -keysize 2048 -validity 10000 `
+  -dname "CN=QOL, OU=Local, O=QoL, C=VN" `
+  -storetype PKCS12 `
+  -keystore "D:\keys\qol-local-signing.p12"
+```
+
+Giữ keystore an toàn ngoài Git và sao lưu riêng. Mất keystore đồng nghĩa không thể ký bản cập nhật bằng cùng certificate. Thay certificate sẽ khiến Android không cài đè APK mới lên APK ký bằng certificate cũ; chữ ký mới cũng có thể làm Google/Facebook/EWan login thất bại.
+
+### 12.4. Chạy build thủ công
+
+Mở PowerShell 7 tại thư mục repo. Với keystore do bạn quản lý, script sẽ hỏi mật khẩu keystore và private key. Nếu hai mật khẩu khác nhau, script hỏi riêng từng mật khẩu:
+
+```powershell
+pwsh -NoProfile -File ".\reverse\tools\build_qol_apk.ps1" `
+  -BaseApk "apk\TheGioiNuocSinhTon_1.2.4_QOL_universal_longterm.apk" `
+  -OutputApk "apk\TheGioiNuocSinhTon_1.2.4_QOL_universal_manual.apk" `
+  -ToolsDir "apk\.local-build-tools\android-37.0" `
+  -KeyStorePath "D:\keys\qol-local-signing.p12" `
+  -KeyAlias "qol"
+```
+
+`-OutputApk` phải là tên file chưa tồn tại; chọn tên mới cho mỗi lần build. Có thể bỏ `-OutputApk` để script tự tạo tên có timestamp.
+
+Bản được tạo trong workspace ngày 2026-12-12 dùng keystore cá nhân tại `D:\tmp\tgdn_qol_signing_20261212\qol-local-signing.p12`. Mật khẩu ngẫu nhiên của keystore được bảo vệ bằng Windows DPAPI tại `D:\tmp\tgdn_qol_signing_20261212\qol-signing-pass.dpapi`. Để build lại bằng đúng certificate trên cùng tài khoản Windows, chạy:
+
+```powershell
+pwsh -NoProfile -File ".\reverse\tools\build_qol_apk.ps1" `
+  -BaseApk "apk\TheGioiNuocSinhTon_1.2.4_QOL_universal_longterm.apk" `
+  -OutputApk "apk\TheGioiNuocSinhTon_1.2.4_QOL_universal_rebuild.apk" `
+  -ToolsDir "apk\.local-build-tools\android-37.0" `
+  -KeyStorePath "D:\tmp\tgdn_qol_signing_20261212\qol-local-signing.p12" `
+  -KeyAlias "qol" `
+  -PasswordFile "D:\tmp\tgdn_qol_signing_20261212\qol-signing-pass.dpapi"
+```
+
+DPAPI file chỉ giải mã được bằng cùng tài khoản Windows trên máy này. Để chuyển build sang máy khác, tạo keystore mới hoặc chuyển keystore và mật khẩu qua phương thức bảo mật do người dùng quản lý; không commit keystore hay file DPAPI.
+
+### 12.5. Bản build ngày 2026-12-12
+
+- APK: `apk/TheGioiNuocSinhTon_1.2.4_QOL_universal_20261212.apk`
+- Kích thước: `929,920,374 B`.
+- SHA256 APK: `D129B89DF59F73DC4474A887F362CDC33C5E393E9C96784F277DB7F201308CFE`.
+- Certificate DN: `CN=QOL, OU=Local, O=QoL, C=VN`.
+- Certificate SHA256: `702F74B582824AFE5CB1911670E0D0F600B0565A5302E0D7D170738ED8965522`.
+- `assets/assets/main/index.js` stock SHA256: `093DCA8FDAFA604BD146CEB4E68D61549E986285FFFB5FC1692768E68365FC8E`.
+- `application.js` nguồn SHA256: `8CFD099DE9C81A696497A73F3C291D363BF8C8A477281087873E4E8BF1DDEABA`.
+- Đã xác minh chữ ký v2/v3, zip alignment và hash của sáu entry QoL cùng stock `index.js`. Bản này chưa được cài hoặc runtime-test.
+- Đây là APK ký bằng certificate mới. Không cài đè lên app official hoặc bản QoL ký bằng certificate khác; giữ cách dùng app official + root hot-update nếu cần bảo toàn đăng nhập.
+- APK nằm dưới `apk/`; quy tắc ignore của Git có thể đã bị thay đổi. Không `git add apk/` toàn bộ vì thư mục có thể chứa APK lớn, công cụ build, keystore tạm và tệp nhạy cảm.

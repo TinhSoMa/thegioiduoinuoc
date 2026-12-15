@@ -7,11 +7,23 @@ System.register([], function (_export, _context) {
   var ERROR_COOLDOWN_MS = 3000;
   var PENDING_MS = 6000;
   var API_RETRY_MS = 15000;
-  var REPAIR_BLOCK_MS = 30000;
+  var REPAIR_CONFIG_KEY = 'QOL_CITYWAR_REPAIR_V1';
+  var REPAIR_CONFIG_VERSION = 6;
+  var SPEED_RUBY_MAX = 5;
+  var SPEED_RUBY_DEFAULT = 3;
+  var SPEED_RUBY_GAP_MS = 1000;
+  var SPEED_RUBY_RETRY_MS = 3000;
+  var SPEED_RUBY_MAX_ATTEMPTS = 3;
+  var SPEED_END_WAIT_MS = 3000;
+  var SPEED_MOVE_GRACE_MS = 12000;
+  var REPAIR_RUBY_POLL_MS = 400;
+  var REPAIR_RUBY_WAIT_MS = 5000;
+  var DEFAULT_SHIP_IDS = ['1远征船', '2远征船', '3远征船'];
   var CITY_STATE_BATTLING = 2;
   var OBJECTIVE_ATTACK = 'attack';
   var OBJECTIVE_DEFENSE = 'defense';
   var CONFIG_PAGE_SIZE = 4;
+  var SHIP_PAGE_SIZE = 3;
   var API_URLS = [
     'chunks:///_virtual/WarUtil.ts',
     'chunks:///_virtual/BSEntry.ts',
@@ -132,6 +144,51 @@ System.register([], function (_export, _context) {
     return out;
   }
 
+  function collectDefenseTargets(worldModelMgr, myGuildIdx) {
+    var declarations = safe(function () {
+      return worldModelMgr.myDeclareArr() || [];
+    }, []);
+    var out = [];
+    var seen = Object.create(null);
+    for (var i = 0; i < declarations.length; i++) {
+      var declaration = declarations[i];
+      if (!declaration) continue;
+      if (num(declaration.defenceGuildIdx, 0) !== myGuildIdx) continue;
+      if (num(declaration.attackGuildIdx, 0) === myGuildIdx) continue;
+      var cityId = num(declaration.cityId, 0);
+      if (cityId <= 0 || seen[cityId]) continue;
+      var city = safe(function () {
+        return worldModelMgr.getCityModel(cityId);
+      }, null);
+      if (!city) continue;
+      if (num(city.guildIdx, 0) !== myGuildIdx) continue;
+      seen[cityId] = true;
+      out.push(city);
+    }
+    var ownCities = collectOwnCities(worldModelMgr, myGuildIdx);
+    for (var j = 0; j < ownCities.length; j++) {
+      var own = ownCities[j];
+      var ownId = num(own.cityId, 0);
+      if (ownId <= 0 || seen[ownId]) continue;
+      if (num(own.state, 0) !== CITY_STATE_BATTLING) continue;
+      seen[ownId] = true;
+      out.push(own);
+    }
+    out.sort(function (a, b) {
+      var aBattle = num(a.state, 0) === CITY_STATE_BATTLING ? 0 : 1;
+      var bBattle = num(b.state, 0) === CITY_STATE_BATTLING ? 0 : 1;
+      if (aBattle !== bBattle) return aBattle - bBattle;
+      var aAtk = num(a.priorityAtkFleetNum, 0) + num(a.attackFleetNum, 0);
+      var bAtk = num(b.priorityAtkFleetNum, 0) + num(b.attackFleetNum, 0);
+      if (aAtk !== bAtk) return bAtk - aAtk;
+      var aDef = num(a.priorityDefFleetNum, 0) + num(a.defenceFleetNum, 0);
+      var bDef = num(b.priorityDefFleetNum, 0) + num(b.defenceFleetNum, 0);
+      if (aDef !== bDef) return aDef - bDef;
+      return num(a.cityId, 0) - num(b.cityId, 0);
+    });
+    return out;
+  }
+
   function collectOwnCities(worldModelMgr, myGuildIdx) {
     var cities = safe(function () {
       return listOf(worldModelMgr.myCityModels());
@@ -159,7 +216,7 @@ System.register([], function (_export, _context) {
     return null;
   }
 
-  function collectEligibleFleets(worldModelMgr, warModel, fleetStates, targetCityId, pending, now, includeTarget, repairBlocked) {
+  function collectEligibleFleets(worldModelMgr, warModel, fleetStates, targetCityId, pending, now, includeTarget) {
     var states = Array.isArray(fleetStates) ? fleetStates : [fleetStates];
     var troops = safe(function () {
       return listOf(worldModelMgr.getOwnAllTroop());
@@ -169,7 +226,6 @@ System.register([], function (_export, _context) {
       var troop = troops[i];
       if (!troop) continue;
       if (num(troop.treasureLootUid, 0) > 0) continue;
-      if (states.indexOf(num(troop.troopState, -1)) < 0) continue;
       if (!includeTarget && num(troop.cityId, 0) === targetCityId) continue;
       var buildingId = troop.buildingId ? String(troop.buildingId) : '';
       if (!buildingId) continue;
@@ -181,11 +237,14 @@ System.register([], function (_export, _context) {
         return warModel.myFleetMap.get(buildingId);
       }, null);
       if (!fleet) continue;
+      var fleetState = num(fleet.state, NaN);
+      if (!isFinite(fleetState)) fleetState = num(troop.state, NaN);
+      if (!isFinite(fleetState)) fleetState = num(troop.troopState, -1);
+      if (states.indexOf(fleetState) < 0) continue;
       var durability = num(fleet.durability, 0);
       var maxDura = num(fleet.maxDura, 0);
       var broken = durability <= 0;
-      var needsRepair = broken && maxDura > 0;
-      if (needsRepair && repairBlocked && repairBlocked[buildingId] && repairBlocked[buildingId] > now) needsRepair = false;
+      var needsRepair = maxDura > 0 && durability < maxDura;
       out.push({
         troop: troop,
         fleet: fleet,
@@ -206,7 +265,7 @@ System.register([], function (_export, _context) {
   }
 
   function collectIdleFleets(worldModelMgr, warModel, fleetState, targetCityId, pending, now) {
-    return collectEligibleFleets(worldModelMgr, warModel, [fleetState], targetCityId, pending, now, false, null)
+    return collectEligibleFleets(worldModelMgr, warModel, [fleetState], targetCityId, pending, now, false)
       .filter(function (item) {
         return !item.broken;
       })
@@ -221,6 +280,97 @@ System.register([], function (_export, _context) {
     var queuing = num(states.QUEUING, 8);
     if (queuing === idle) return [idle];
     return [idle, queuing];
+  }
+
+  function rubyNum(api) {
+    var resource = safe(function () {
+      return api.protocol && api.protocol.Resource;
+    }, null);
+    var rubyId = resource ? num(resource.RUBY, 4) : 4;
+    return num(safe(function () {
+      return api.bs.model.allResources.getResourceNum(rubyId);
+    }, NaN), NaN);
+  }
+
+  function warParam(api, name, fallback) {
+    return num(safe(function () {
+      return api.warUtil.paramValue(name);
+    }, fallback), fallback);
+  }
+
+  function serverNow(api) {
+    var value = safe(function () {
+      return api.bs.timer.getServerTime();
+    }, NaN);
+    return isFinite(value) ? value : Date.now() / 1000;
+  }
+
+  function formatDuration(seconds) {
+    var total = Math.max(0, Math.floor(num(seconds, 0)));
+    var minutes = Math.floor(total / 60);
+    var remain = total % 60;
+    return minutes + ':' + (remain < 10 ? '0' : '') + remain;
+  }
+
+  function shipIndex(buildingId) {
+    var match = String(buildingId || '').match(/^(\d+)/);
+    return match ? num(match[1], 99) : 99;
+  }
+
+  function shipLabel(buildingId) {
+    var index = shipIndex(buildingId);
+    return index < 99 ? 'TÀU ' + index : String(buildingId || '');
+  }
+
+  function normalizeFlag(value) {
+    if (value === false || value === 0 || value === 'false' || value === '0') return false;
+    return true;
+  }
+
+  function normalizeRepairEntry(entry) {
+    return {
+      repair: normalizeFlag(entry && entry.repair),
+      repairRuby: entry && entry.repairRuby === true,
+      speedRuby: normalizeFlag(entry && entry.speedRuby)
+    };
+  }
+
+  function powerText(value) {
+    var power = num(value, NaN);
+    if (!isFinite(power) || power < 0) return '?';
+    if (power >= 10000000) return String(Math.round(power / 1000000)) + 'M';
+    if (power >= 1000000) return String(Math.round(power / 100000) / 10) + 'M';
+    if (power >= 10000) return String(Math.round(power / 1000)) + 'K';
+    if (power >= 1000) return String(Math.round(power / 100) / 10) + 'K';
+    return String(Math.round(power));
+  }
+
+  function fleetPower(fleet) {
+    return num(fleet && fleet.power, NaN);
+  }
+
+  function normalizeSpeedTimes(value) {
+    var times = value === null || value === undefined || value === '' ? NaN : Math.round(num(value, NaN));
+    if (!isFinite(times)) times = SPEED_RUBY_DEFAULT;
+    if (times < 1) times = 1;
+    if (times > SPEED_RUBY_MAX) times = SPEED_RUBY_MAX;
+    return times;
+  }
+
+  function normalizeRepairConfig(raw) {
+    var out = {
+      version: REPAIR_CONFIG_VERSION,
+      speedTimes: normalizeSpeedTimes(raw && raw.speedTimes),
+      ships: Object.create(null)
+    };
+    var ships = raw && raw.ships;
+    if (ships && typeof ships === 'object') {
+      for (var id in ships) {
+        if (!Object.prototype.hasOwnProperty.call(ships, id)) continue;
+        out.ships[id] = normalizeRepairEntry(ships[id]);
+      }
+    }
+    return out;
   }
 
   function calculateCost(warUtil, worldMap, cityId) {
@@ -285,13 +435,19 @@ System.register([], function (_export, _context) {
     this.defenseCityId = 0;
     this.attackPinned = false;
     this.defensePinned = false;
+    this.useSpeedRuby = false;
+    this.speedPending = Object.create(null);
+    this.repairRubyPending = Object.create(null);
+    this.repairConfig = normalizeRepairConfig(null);
+    this.repairConfigLoaded = false;
     this.repairingId = '';
     this.repairUntil = 0;
-    this.repairBlocked = Object.create(null);
-    this.noDuraUntil = 0;
     this.configRoot = null;
     this.configTimer = null;
+    this.configView = 'targets';
     this.defensePage = 0;
+    this.shipPage = 0;
+    this.selectedShipId = '';
     this.lastMenuLabel = '';
   }
 
@@ -321,10 +477,6 @@ System.register([], function (_export, _context) {
       if (!Object.prototype.hasOwnProperty.call(this.pending, key)) continue;
       if (this.pending[key] <= now) delete this.pending[key];
     }
-    for (var id in this.repairBlocked) {
-      if (!Object.prototype.hasOwnProperty.call(this.repairBlocked, id)) continue;
-      if (this.repairBlocked[id] <= now) delete this.repairBlocked[id];
-    }
     if (this.repairUntil && this.repairUntil <= now) {
       this.repairingId = '';
       this.repairUntil = 0;
@@ -337,6 +489,25 @@ System.register([], function (_export, _context) {
     if (reason) log('pause ' + reason);
     else log('resume');
     this.refreshMenuButton();
+  };
+
+  CityWarController.prototype.disableAuto = function (reason) {
+    this.enabled = false;
+    this.pending = Object.create(null);
+    this.speedPending = Object.create(null);
+    this.repairingId = '';
+    this.repairUntil = 0;
+    this.busyUntil = 0;
+    this.pauseReason = reason || '';
+    this.lastError = '';
+    this.lastMenuLabel = '';
+    if (this.scheduledTick) {
+      clearTimeout(this.scheduledTick);
+      this.scheduledTick = null;
+    }
+    this.refreshMenuButton();
+    this.refreshConfig();
+    log('auto off' + (reason ? ' (' + reason + ')' : ''));
   };
 
   CityWarController.prototype.tick = function () {
@@ -366,14 +537,16 @@ System.register([], function (_export, _context) {
     });
   };
 
-  CityWarController.prototype.refreshSelections = function (worldModelMgr, attackTargets, ownCities) {
+  CityWarController.prototype.refreshSelections = function (worldModelMgr, attackTargets, defenseTargets) {
     var assemblyCityId = num(safe(function () {
       return worldModelMgr.assembleCityId;
     }, 0), 0);
     var assemblyTarget = findCity(attackTargets, assemblyCityId);
 
-    if (!this.attackPinned) this.attackCityId = assemblyTarget ? assemblyCityId : 0;
-    if (this.attackCityId && !findCity(attackTargets, this.attackCityId)) {
+    if (!this.attackPinned) {
+      if (assemblyTarget) this.attackCityId = assemblyCityId;
+      else if (!findCity(attackTargets, this.attackCityId)) this.attackCityId = 0;
+    } else if (!findCity(attackTargets, this.attackCityId)) {
       this.attackCityId = assemblyTarget ? assemblyCityId : 0;
       this.attackPinned = false;
     }
@@ -381,9 +554,12 @@ System.register([], function (_export, _context) {
       this.attackCityId = num(attackTargets[0].cityId, 0);
     }
 
-    if (this.defenseCityId && !findCity(ownCities, this.defenseCityId)) {
+    if (this.defenseCityId && !findCity(defenseTargets, this.defenseCityId)) {
       this.defenseCityId = 0;
       this.defensePinned = false;
+    }
+    if (!this.defensePinned && !this.defenseCityId && defenseTargets.length > 0) {
+      this.defenseCityId = num(defenseTargets[0].cityId, 0);
     }
 
     if (this.objective === OBJECTIVE_ATTACK && !this.attackCityId && this.defenseCityId) {
@@ -397,6 +573,7 @@ System.register([], function (_export, _context) {
   CityWarController.prototype.run = function (api, now) {
     if (!api.worldManager.inst || !api.worldManager.inst.worldModelMgr) {
       this.setPauseReason('API');
+      log('api missing world manager');
       return;
     }
     var worldModelMgr = api.worldManager.inst.worldModelMgr;
@@ -408,24 +585,37 @@ System.register([], function (_export, _context) {
       return;
     }
     var attackTargets = collectDeclaredTargets(worldModelMgr, myGuildIdx);
-    var ownCities = collectOwnCities(worldModelMgr, myGuildIdx);
-    this.refreshSelections(worldModelMgr, attackTargets, ownCities);
+    var defenseTargets = collectDefenseTargets(worldModelMgr, myGuildIdx);
+    this.refreshSelections(worldModelMgr, attackTargets, defenseTargets);
 
     var warModel = api.bs && api.bs.model && api.bs.model.war;
     if (!warModel || !warModel.myFleetMap || typeof warModel.myFleetMap.get !== 'function') {
       this.setPauseReason('API');
+      log('api missing war model');
       return;
     }
     var allItems = api.bs && api.bs.model && api.bs.model.allItems;
     if (!allItems || typeof allItems.getItemNum !== 'function') {
       this.setPauseReason('API');
+      log('api missing all items');
+      return;
+    }
+
+    this.ensureRepairConfig(api);
+
+    if (this.processSpeedActions(api, warModel, now)) return;
+    if (this.processRepairRuby(api, warModel, now)) return;
+    if (this.repairDamaged(api, worldModelMgr, warModel, now)) return;
+
+    if (!attackTargets.length && !defenseTargets.length) {
+      this.setPauseReason('NO_TARGET');
       return;
     }
 
     if (this.objective === OBJECTIVE_DEFENSE) {
-      var defenseCity = findCity(ownCities, this.defenseCityId);
+      var defenseCity = findCity(defenseTargets, this.defenseCityId);
       if (!defenseCity) {
-        this.setPauseReason('NO_DEFENSE_CITY');
+        this.setPauseReason('NO_DEFENSE_TARGET');
         return;
       }
       this.applyFleets(api, defenseCity, false, NaN, worldModelMgr, now);
@@ -457,6 +647,7 @@ System.register([], function (_export, _context) {
     var worldMap = api.worldManager.inst.worldMap;
     if (!worldMap || typeof worldMap.calCityDistance !== 'function') {
       this.setPauseReason('API');
+      log('api missing world map');
       return;
     }
     var petrol = num(safe(function () {
@@ -464,9 +655,25 @@ System.register([], function (_export, _context) {
     }, NaN), NaN);
     if (!isFinite(petrol)) {
       this.setPauseReason('API');
+      log('api missing petrol item ' + api.items.PETROL_ITEM_ID);
       return;
     }
     this.applyFleets(api, target, true, petrol, worldModelMgr, now);
+  };
+
+  CityWarController.prototype.repairDamaged = function (api, worldModelMgr, warModel, now) {
+    var states = api.protocol && api.protocol.FleetState || {};
+    var idleState = num(states.IDLE, 1);
+    var candidates = collectEligibleFleets(worldModelMgr, warModel, [idleState], 0, this.pending, now, false);
+    for (var i = 0; i < candidates.length; i++) {
+      var candidate = candidates[i];
+      if (!candidate.needsRepair) continue;
+      if (!this.shipRepair(candidate.buildingId).repair) continue;
+      if (num(candidate.fleet.state, idleState) !== idleState) continue;
+      this.requestRepair(api, candidate, now);
+      return true;
+    }
+    return false;
   };
 
   CityWarController.prototype.applyFleets = function (api, target, isAttack, petrol, worldModelMgr, now) {
@@ -477,24 +684,16 @@ System.register([], function (_export, _context) {
     }
     var warModel = api.bs.model.war;
     var states = fleetStatesFor(api);
-    var candidates = collectEligibleFleets(worldModelMgr, warModel, states, targetCityId, this.pending, now, false, this.repairBlocked);
-    var idleState = states.length ? states[0] : 1;
-    var i;
-    for (i = 0; i < candidates.length; i++) {
-      if (candidates[i].needsRepair && num(candidates[i].fleet.state, idleState) === idleState) {
-        this.requestRepair(api, candidates[i], now);
-        return;
-      }
-    }
+    var candidates = collectEligibleFleets(worldModelMgr, warModel, states, targetCityId, this.pending, now, true);
     var fleets = [];
-    for (i = 0; i < candidates.length; i++) {
+    for (var i = 0; i < candidates.length; i++) {
       var candidate = candidates[i];
       if (candidate.broken) continue;
       if (num(candidate.troop.cityId, 0) === targetCityId) continue;
       fleets.push(candidate.troop);
     }
     if (!fleets.length) {
-      this.setPauseReason(now < this.noDuraUntil ? 'NO_DURA' : 'NO_FLEET');
+      this.setPauseReason('NO_FLEET');
       return;
     }
     var perFleet = 0;
@@ -506,7 +705,7 @@ System.register([], function (_export, _context) {
       }
       var count = Math.min(fleets.length, affordableFleetCount(petrol, cost.perFleet));
       if (count <= 0) {
-        this.setPauseReason('NO_PETROL');
+        this.disableAuto('NO_PETROL');
         return;
       }
       fleets = fleets.slice(0, count);
@@ -515,7 +714,262 @@ System.register([], function (_export, _context) {
     this.send(api, targetCityId, fleets, perFleet, now, isAttack);
   };
 
-  CityWarController.prototype.requestRepair = function (api, candidate, now) {
+  CityWarController.prototype.processSpeedActions = function (api, warModel, now) {
+    if (!this.useSpeedRuby) return false;
+    var fleetMap = warModel.myFleetMap;
+    var states = api.protocol && api.protocol.FleetState || {};
+    var movingState = num(states.MOVING, 2);
+    var speedCost = warParam(api, '行军加速消耗', 0);
+    var speedRuby = rubyNum(api);
+    var maxTimes = normalizeSpeedTimes(this.repairConfig.speedTimes);
+    var ids = Object.keys(this.speedPending).sort(function (a, b) {
+      var diff = shipIndex(a) - shipIndex(b);
+      return diff !== 0 ? diff : a.localeCompare(b);
+    });
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i];
+      var record = this.speedPending[id];
+      if (!record) continue;
+      var movingFleet = fleetMap.get(id);
+      if (!movingFleet) {
+        delete this.speedPending[id];
+        continue;
+      }
+      if (num(movingFleet.state, -1) !== movingState) {
+        if (now - num(record.createdAt, now) > SPEED_MOVE_GRACE_MS) delete this.speedPending[id];
+        continue;
+      }
+      if (record.nextAt && record.nextAt > now) continue;
+      if (num(record.count, 0) >= maxTimes) {
+        delete this.speedPending[id];
+        log('speed ruby done ' + id + ' ' + maxTimes + '/' + maxTimes);
+        continue;
+      }
+      if (!isFinite(speedRuby) || speedRuby < Math.max(0, speedCost)) {
+        delete this.speedPending[id];
+        log('speed ruby skip no ruby have=' + speedRuby + ' need=' + speedCost);
+        continue;
+      }
+      var endTs = num(movingFleet.moveEndTs, 0);
+      if (!(endTs > 0)) {
+        delete this.speedPending[id];
+        continue;
+      }
+      if (record.lastEndTs && endTs >= record.lastEndTs) {
+        if (record.lastSentAt && now - record.lastSentAt > SPEED_END_WAIT_MS) {
+          delete this.speedPending[id];
+          log('speed ruby stop no decrease ' + id + ' endTs=' + endTs);
+        } else {
+          record.nextAt = now + SPEED_RUBY_GAP_MS;
+        }
+        continue;
+      }
+      if (num(record.attempts, 0) >= SPEED_RUBY_MAX_ATTEMPTS) {
+        delete this.speedPending[id];
+        log('speed ruby stop attempts ' + id);
+        continue;
+      }
+      record.attempts = num(record.attempts, 0) + 1;
+      record.lastSentAt = now;
+      record.lastEndTs = endTs;
+      record.nextAt = now + SPEED_RUBY_RETRY_MS;
+      if (this.sendSpeedUpFleet(api, id, now, record, endTs, speedCost, maxTimes)) return true;
+    }
+    return false;
+  };
+
+  CityWarController.prototype.sendSpeedUpFleet = function (api, buildingId, now, record, endTs, cost, maxTimes) {
+    var self = this;
+    try {
+      var msg = api.newMsg('SpeedUpFleetRequest', {
+        buildingId: buildingId
+      });
+      this.busyUntil = now + SEND_COOLDOWN_MS;
+      api.network.instance.sendMessage(msg, function () {
+        self.actionCount++;
+        self.busyUntil = Date.now() + RESPONSE_COOLDOWN_MS;
+        self.lastError = '';
+        record.count = num(record.count, 0) + 1;
+        record.lastEndTs = endTs;
+        record.attempts = 0;
+        record.lastSentAt = Date.now();
+        record.nextAt = Date.now() + SPEED_RUBY_GAP_MS;
+        log('speed ruby fleet ' + buildingId + ' ' + record.count + '/' + maxTimes + ' cost=' + cost);
+      });
+      log('send speed ruby fleet ' + buildingId + ' ' + (num(record.count, 0) + 1) + '/' + maxTimes + ' cost=' + cost);
+      return true;
+    } catch (e) {
+      this.busyUntil = now + ERROR_COOLDOWN_MS;
+      this.lastError = String(e);
+      if (num(record.attempts, 0) >= SPEED_RUBY_MAX_ATTEMPTS) {
+        delete this.speedPending[buildingId];
+        log('speed ruby stop send error ' + buildingId + ' ' + e);
+      } else {
+        record.nextAt = now + SPEED_RUBY_RETRY_MS;
+        log('speed ruby error ' + e);
+      }
+      return false;
+    }
+  };
+
+  CityWarController.prototype.manualRepair = function (buildingId) {
+    var api = this.api;
+    if (!api) {
+      log('manual repair api missing');
+      return;
+    }
+    var warModel = api.bs && api.bs.model && api.bs.model.war;
+    var fleet = warModel && warModel.myFleetMap && warModel.myFleetMap.get ? warModel.myFleetMap.get(buildingId) : null;
+    if (!fleet) {
+      log('manual repair no fleet ' + buildingId);
+      return;
+    }
+    var states = api.protocol && api.protocol.FleetState || {};
+    var idleState = num(states.IDLE, 1);
+    var repairingState = num(states.REPAIRING, 4);
+    var state = num(fleet.state, idleState);
+    if (state === repairingState) {
+      log('manual repair already repairing ' + buildingId);
+      return;
+    }
+    if (state !== idleState) {
+      log('manual repair not idle ' + buildingId + ' state=' + state);
+      return;
+    }
+    var maxDura = num(fleet.maxDura, 0);
+    var durability = num(fleet.durability, 0);
+    if (!(maxDura > 0 && durability < maxDura)) {
+      log('manual repair not damaged ' + buildingId);
+      return;
+    }
+    if (this.repairingId) return;
+    var candidate = {
+      buildingId: String(buildingId),
+      fleet: fleet,
+      troop: fleet,
+      needsRepair: true,
+      broken: false,
+      power: num(fleet.power, 0)
+    };
+    this.requestRepair(api, candidate, Date.now(), true);
+  };
+
+  CityWarController.prototype.processRepairRuby = function (api, warModel, now) {
+    var ids = Object.keys(this.repairRubyPending);
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i];
+      if (!this.repairRubyPending[id]) continue;
+      if (this.tryRepairRuby(api, id, now)) return true;
+    }
+    return false;
+  };
+
+  CityWarController.prototype.queueRepairRuby = function (api, buildingId) {
+    if (!api) return;
+    var id = String(buildingId || '');
+    if (!id) return;
+    if (!this.shipRepair(id).repairRuby) return;
+    if (this.repairRubyPending[id]) return;
+    var self = this;
+    this.repairRubyPending[id] = {
+      nextAt: Date.now() + REPAIR_RUBY_POLL_MS,
+      deadline: Date.now() + REPAIR_RUBY_WAIT_MS,
+      attempts: 0
+    };
+    function poll() {
+      if (!self.repairRubyPending[id]) return;
+      self.tryRepairRuby(api, id, Date.now());
+      if (self.repairRubyPending[id]) setTimeout(poll, REPAIR_RUBY_POLL_MS);
+    }
+    setTimeout(poll, REPAIR_RUBY_POLL_MS);
+  };
+
+  CityWarController.prototype.tryRepairRuby = function (api, buildingId, now) {
+    var id = String(buildingId || '');
+    var record = this.repairRubyPending[id];
+    if (!record) return false;
+    if (record.nextAt && record.nextAt > now) return false;
+    if (!this.shipRepair(id).repairRuby) {
+      delete this.repairRubyPending[id];
+      return false;
+    }
+    var warModel = api && api.bs && api.bs.model && api.bs.model.war;
+    var fleet = warModel && warModel.myFleetMap && warModel.myFleetMap.get ? warModel.myFleetMap.get(id) : null;
+    if (!fleet) {
+      delete this.repairRubyPending[id];
+      return false;
+    }
+    var states = api.protocol && api.protocol.FleetState || {};
+    var state = num(fleet.state, -1);
+    if (state === num(states.IDLE, 1)) {
+      delete this.repairRubyPending[id];
+      return false;
+    }
+    if (state !== num(states.REPAIRING, 4)) {
+      record.attempts = num(record.attempts, 0) + 1;
+      if (now >= record.deadline || record.attempts > 10) {
+        delete this.repairRubyPending[id];
+        log('repair ruby wait timeout ' + id);
+        return false;
+      }
+      record.nextAt = now + REPAIR_RUBY_POLL_MS;
+      return false;
+    }
+    var endTs = num(fleet.repairing && fleet.repairing.endTs, 0);
+    var remain = endTs - serverNow(api);
+    if (!(remain > 0)) {
+      delete this.repairRubyPending[id];
+      return false;
+    }
+    if (now < this.busyUntil) {
+      record.nextAt = now + REPAIR_RUBY_POLL_MS;
+      return false;
+    }
+    var minutes = Math.max(1, Math.ceil(remain / 60));
+    var speedType = num(safe(function () {
+      return api.protocol.SpeedUpType.SPEED_FLEET;
+    }, 4), 4);
+    var cost = num(safe(function () {
+      return api.warUtil.speedUpCostRuby(speedType, minutes);
+    }, NaN), NaN);
+    var ruby = rubyNum(api);
+    if (!isFinite(cost) || !isFinite(ruby) || ruby < cost) {
+      log('repair ruby skip ' + id + ' have=' + ruby + ' need=' + cost);
+      delete this.repairRubyPending[id];
+      return false;
+    }
+    var self = this;
+    try {
+      var speedCost = num(safe(function () {
+        return api.protocol.SpeedUpCost.SPEED_UP_RUBY;
+      }, 1), 1);
+      var msg = api.newMsg('SpeedUpRepairRequest', {
+        buildingId: id,
+        speedUp: {
+          type: speedCost,
+          useNum: 0
+        }
+      });
+      this.busyUntil = now + SEND_COOLDOWN_MS;
+      api.network.instance.sendMessage(msg, function () {
+        self.busyUntil = Date.now() + RESPONSE_COOLDOWN_MS;
+        self.actionCount++;
+        self.setPauseReason('');
+        log('repair ruby fleet ' + id + ' cost=' + cost);
+      });
+      delete this.repairRubyPending[id];
+      log('send repair ruby ' + id + ' cost=' + cost);
+      return true;
+    } catch (e) {
+      delete this.repairRubyPending[id];
+      this.busyUntil = now + ERROR_COOLDOWN_MS;
+      this.lastError = String(e);
+      log('repair ruby error ' + e);
+      return false;
+    }
+  };
+
+  CityWarController.prototype.requestRepair = function (api, candidate, now, manual) {
     if (this.repairingId) return;
     var buildingId = candidate.buildingId;
     var self = this;
@@ -539,10 +993,9 @@ System.register([], function (_export, _context) {
         var itemId = api.constants && api.constants.DURABY_ITEM;
         var have = itemId ? num(api.bs.model.allItems.getItemNum(itemId), 0) : 0;
         if (!itemId || have < minCost) {
-          self.repairBlocked[buildingId] = Date.now() + REPAIR_BLOCK_MS;
-          self.noDuraUntil = Date.now() + REPAIR_BLOCK_MS;
-          self.setPauseReason('NO_DURA');
-          log('repair no dura ' + buildingId + ' need ' + fullCost + ' have ' + have);
+          log('repair no petrol ' + buildingId + ' need ' + fullCost + ' have ' + have);
+          if (manual) self.setPauseReason('NO_PETROL');
+          else self.disableAuto('NO_PETROL');
           return;
         }
         var repair = api.newMsg('RepairFleetRequest', {
@@ -552,10 +1005,11 @@ System.register([], function (_export, _context) {
           self.busyUntil = Date.now() + RESPONSE_COOLDOWN_MS;
           self.actionCount++;
           self.setPauseReason('');
-          log('repair fleet ' + buildingId);
+          log('repair fleet ' + buildingId + (manual ? ' manual' : ''));
+          self.queueRepairRuby(api, buildingId);
         });
       });
-      log('repair check ' + buildingId);
+      log('repair check ' + buildingId + (manual ? ' manual' : ''));
     } catch (e) {
       this.repairingId = '';
       this.repairUntil = 0;
@@ -577,6 +1031,19 @@ System.register([], function (_export, _context) {
     if (!ids.length) return;
     this.busyUntil = now + SEND_COOLDOWN_MS;
     var self = this;
+    if (this.useSpeedRuby) {
+      for (var k = 0; k < ids.length; k++) {
+        if (!this.shipRepair(ids[k]).speedRuby) continue;
+        this.speedPending[ids[k]] = {
+          createdAt: now,
+          count: 0,
+          lastEndTs: 0,
+          lastSentAt: 0,
+          nextAt: 0,
+          attempts: 0
+        };
+      }
+    }
     var verb = isAttack ? 'attack' : 'defense';
     try {
       var msg = api.newMsg('MoveFleetsToCityRequest', {
@@ -592,7 +1059,10 @@ System.register([], function (_export, _context) {
       this.setPauseReason('');
       log('send ' + verb + ' city ' + targetCityId + ' fleets ' + ids.length + ' per ' + perFleet);
     } catch (e) {
-      for (var j = 0; j < ids.length; j++) delete this.pending[ids[j]];
+      for (var j = 0; j < ids.length; j++) {
+        delete this.pending[ids[j]];
+        delete this.speedPending[ids[j]];
+      }
       this.busyUntil = now + ERROR_COOLDOWN_MS;
       this.setPauseReason('ERROR');
       this.lastError = String(e);
@@ -610,6 +1080,7 @@ System.register([], function (_export, _context) {
   CityWarController.prototype.toggle = function () {
     this.enabled = !this.enabled;
     this.pending = Object.create(null);
+    this.speedPending = Object.create(null);
     this.repairingId = '';
     this.repairUntil = 0;
     this.busyUntil = 0;
@@ -641,6 +1112,165 @@ System.register([], function (_export, _context) {
     return '#' + id;
   };
 
+  CityWarController.prototype.ensureRepairConfig = function (api) {
+    if (this.repairConfigLoaded) return true;
+    api = api || this.api;
+    var storage = api && api.bs && api.bs.storage;
+    if (!storage || !storage._id) return false;
+    var raw = null;
+    try {
+      raw = storage.getPrivateJsonCookie ? storage.getPrivateJsonCookie(REPAIR_CONFIG_KEY, null) : null;
+    } catch (e) {
+    }
+    if (raw == null) {
+      try {
+        var text = storage.getPrivateCookie ? storage.getPrivateCookie(REPAIR_CONFIG_KEY) : null;
+        if (text) raw = JSON.parse(text);
+      } catch (e) {
+      }
+    }
+    var loaded = normalizeRepairConfig(raw);
+    for (var id in this.repairConfig.ships) {
+      if (!Object.prototype.hasOwnProperty.call(this.repairConfig.ships, id)) continue;
+      if (!loaded.ships[id]) loaded.ships[id] = this.repairConfig.ships[id];
+    }
+    this.repairConfig = loaded;
+    this.repairConfigLoaded = true;
+    log('repair config loaded ships=' + Object.keys(this.repairConfig.ships).length);
+    return true;
+  };
+
+  CityWarController.prototype.saveRepairConfig = function () {
+    var storage = this.api && this.api.bs && this.api.bs.storage;
+    if (!storage || typeof storage.setPrivateCookie !== 'function') return;
+    try {
+      storage.setPrivateCookie(REPAIR_CONFIG_KEY, this.repairConfig);
+    } catch (e) {
+      log('repair config save error ' + e);
+    }
+  };
+
+  CityWarController.prototype.shipRepair = function (buildingId) {
+    var id = buildingId ? String(buildingId) : '';
+    if (!id) return normalizeRepairEntry(null);
+    var entry = this.repairConfig.ships[id];
+    if (!entry) {
+      entry = normalizeRepairEntry(null);
+      this.repairConfig.ships[id] = entry;
+    }
+    return entry;
+  };
+
+  CityWarController.prototype.repairShips = function (api) {
+    var out = [];
+    var seen = Object.create(null);
+    var worldModelMgr = api && api.worldManager && api.worldManager.inst && api.worldManager.inst.worldModelMgr;
+    var warModel = api && api.bs && api.bs.model && api.bs.model.war;
+    if (worldModelMgr && warModel && warModel.myFleetMap) {
+      var troops = safe(function () {
+        return listOf(worldModelMgr.getOwnAllTroop());
+      }, []);
+      for (var i = 0; i < troops.length; i++) {
+        var troop = troops[i];
+        if (!troop || !troop.buildingId) continue;
+        var troopId = String(troop.buildingId);
+        if (seen[troopId]) continue;
+        seen[troopId] = true;
+        var fleet = safe(function () {
+          return warModel.myFleetMap.get(troopId);
+        }, null);
+        out.push({
+          buildingId: troopId,
+          index: num(troop.index, shipIndex(troopId)),
+          troop: troop,
+          fleet: fleet,
+          power: fleetPower(fleet)
+        });
+      }
+    }
+    if (warModel && warModel.myFleetMap && typeof warModel.myFleetMap.forEach === 'function') {
+      warModel.myFleetMap.forEach(function (fleet, id) {
+        var fleetId = id ? String(id) : '';
+        if (!fleetId || seen[fleetId]) return;
+        seen[fleetId] = true;
+        out.push({
+          buildingId: fleetId,
+          index: shipIndex(fleetId),
+          troop: null,
+          fleet: fleet,
+          power: fleetPower(fleet)
+        });
+      });
+    }
+    if (!out.length) {
+      for (var j = 0; j < DEFAULT_SHIP_IDS.length; j++) {
+        out.push({
+          buildingId: DEFAULT_SHIP_IDS[j],
+          index: j + 1,
+          troop: null,
+          fleet: null,
+          power: NaN
+        });
+      }
+    }
+    out.sort(function (a, b) {
+      if (a.index !== b.index) return a.index - b.index;
+      return a.buildingId.localeCompare(b.buildingId);
+    });
+    return out;
+  };
+
+  CityWarController.prototype.cycleShipRepair = function (buildingId) {
+    var id = buildingId ? String(buildingId) : '';
+    if (!id) return;
+    var entry = this.shipRepair(id);
+    entry.repair = !entry.repair;
+    this.saveRepairConfig();
+    this.busyUntil = 0;
+    this.setPauseReason('');
+    this.lastMenuLabel = '';
+    this.refreshMenuButton();
+    this.refreshConfig();
+    log('ship repair ' + id + ' ' + (entry.repair ? 'on' : 'off'));
+  };
+
+  CityWarController.prototype.cycleShipRepairRuby = function (buildingId) {
+    var id = buildingId ? String(buildingId) : '';
+    if (!id) return;
+    var entry = this.shipRepair(id);
+    entry.repairRuby = !entry.repairRuby;
+    if (!entry.repairRuby) delete this.repairRubyPending[id];
+    this.saveRepairConfig();
+    this.busyUntil = 0;
+    this.setPauseReason('');
+    this.lastMenuLabel = '';
+    this.refreshMenuButton();
+    this.refreshConfig();
+    log('ship repair ruby ' + id + ' ' + (entry.repairRuby ? 'on' : 'off'));
+  };
+
+  CityWarController.prototype.cycleShipSpeed = function (buildingId) {
+    var id = buildingId ? String(buildingId) : '';
+    if (!id) return;
+    var entry = this.shipRepair(id);
+    entry.speedRuby = !entry.speedRuby;
+    if (!entry.speedRuby) delete this.speedPending[id];
+    this.saveRepairConfig();
+    this.lastMenuLabel = '';
+    this.refreshMenuButton();
+    this.refreshConfig();
+    log('ship speed ' + id + ' ' + (entry.speedRuby ? 'on' : 'off'));
+  };
+
+  CityWarController.prototype.changeSpeedTimes = function (delta) {
+    this.repairConfig.speedTimes = normalizeSpeedTimes(num(this.repairConfig.speedTimes, SPEED_RUBY_DEFAULT) + num(delta, 0));
+    this.saveRepairConfig();
+    this.lastMenuLabel = '';
+    this.refreshMenuButton();
+    this.refreshConfig();
+    log('speed times ' + this.repairConfig.speedTimes);
+  };
+
   CityWarController.prototype.menuLabel = function () {
     var state = this.enabled ? 'BẬT' : 'TẮT';
     if (this.enabled) {
@@ -648,8 +1278,9 @@ System.register([], function (_export, _context) {
       var cityId = isDefense ? this.defenseCityId : this.attackCityId;
       var name = shortName(this.cityName(cityId), 13);
       state += ' · ' + (isDefense ? 'THỦ ' : 'ĐÁNH ') + (name || '?');
-      if (this.pauseReason) state += ' (' + this.pauseReason + ')';
+      if (this.useSpeedRuby) state += ' · TỐC x' + normalizeSpeedTimes(this.repairConfig.speedTimes);
     }
+    if (this.pauseReason) state += ' (' + this.pauseReason + ')';
     return 'AUTO THÀNH TRÌ: ' + state;
   };
 
@@ -693,10 +1324,11 @@ System.register([], function (_export, _context) {
       return;
     }
     var self = this;
-    var root = app.makeButton(app.menuRoot, ' ', 0, 0, 360, 600, function () {});
+    var root = app.makeButton(app.menuRoot, ' ', 0, 0, 360, 680, function () {});
     if (!root || !root.node) return;
     root.node.setSiblingIndex(app.menuRoot.children.length - 1);
     this.configRoot = root;
+    this.configView = 'targets';
     this.defensePage = 0;
     this.refreshConfig();
     if (this.configTimer) clearInterval(this.configTimer);
@@ -705,6 +1337,7 @@ System.register([], function (_export, _context) {
     }, 1500);
     loadApi().then(function (api) {
       self.api = api;
+      self.ensureRepairConfig(api);
       if (self.configRoot && self.configRoot.node && self.configRoot.node.isValid) self.refreshConfig();
     }).catch(function (e) {
       log('config api error ' + e);
@@ -761,6 +1394,15 @@ System.register([], function (_export, _context) {
     log('objective ' + objective);
   };
 
+  CityWarController.prototype.toggleSpeedRuby = function () {
+    this.useSpeedRuby = !this.useSpeedRuby;
+    if (!this.useSpeedRuby) this.speedPending = Object.create(null);
+    this.lastMenuLabel = '';
+    this.refreshMenuButton();
+    this.refreshConfig();
+    log('ruby speed ' + (this.useSpeedRuby ? 'on' : 'off'));
+  };
+
   CityWarController.prototype.rowLabel = function (city, selected, withCounts) {
     var name = shortName(city.cityName || ('#' + num(city.cityId, 0)), 12);
     var label = (selected ? '✓ ' : '○ ') + name + ' L' + num(city.level, 0);
@@ -789,8 +1431,18 @@ System.register([], function (_export, _context) {
     clearNode(root.node);
 
     var api = this.api;
+    if (api) this.ensureRepairConfig(api);
+    if (this.configView === 'shipList') {
+      this.refreshShipList(root, api);
+      return;
+    }
+    if (this.configView === 'ship') {
+      this.refreshShipConfig(root, api);
+      return;
+    }
+
     var attackTargets = [];
-    var ownCities = [];
+    var defenseTargets = [];
     if (api && api.worldManager && api.worldManager.inst && api.worldManager.inst.worldModelMgr) {
       var worldModelMgr = api.worldManager.inst.worldModelMgr;
       var myGuildIdx = num(safe(function () {
@@ -798,19 +1450,19 @@ System.register([], function (_export, _context) {
       }, 0), 0);
       if (myGuildIdx) {
         attackTargets = collectDeclaredTargets(worldModelMgr, myGuildIdx);
-        ownCities = collectOwnCities(worldModelMgr, myGuildIdx);
-        this.refreshSelections(worldModelMgr, attackTargets, ownCities);
+        defenseTargets = collectDefenseTargets(worldModelMgr, myGuildIdx);
+        this.refreshSelections(worldModelMgr, attackTargets, defenseTargets);
       }
     }
 
     var self = this;
-    app.makeLabel(root.node, 'CHỌN MỤC TIÊU', 24, new this.engine.Color(120, 220, 255, 255), 0, 270, 280, 36);
-    var close = app.makeButton(root.node, 'X', 150, 270, 44, 44, function () {
+    app.makeLabel(root.node, 'CHỌN MỤC TIÊU', 24, new this.engine.Color(120, 220, 255, 255), 0, 310, 280, 36);
+    var close = app.makeButton(root.node, 'X', 150, 310, 44, 44, function () {
       self.closeConfig();
     });
     if (close && close.label) close.label.fontSize = 20;
 
-    var autoBtn = app.makeButton(root.node, 'AUTO: ' + (this.enabled ? 'BẬT' : 'TẮT'), 0, 228, 300, 46, function () {
+    var autoBtn = app.makeButton(root.node, 'AUTO: ' + (this.enabled ? 'BẬT' : 'TẮT'), 0, 268, 300, 44, function () {
       self.toggle();
     });
     if (autoBtn && autoBtn.label) {
@@ -818,64 +1470,257 @@ System.register([], function (_export, _context) {
       autoBtn.label.lineHeight = 24;
     }
 
-    var attackMode = app.makeButton(root.node, (this.objective === OBJECTIVE_ATTACK ? '✓ ' : '') + 'TẤN CÔNG', -80, 184, 150, 40, function () {
+    var attackMode = app.makeButton(root.node, (this.objective === OBJECTIVE_ATTACK ? '✓ ' : '') + 'TẤN CÔNG', -80, 226, 150, 38, function () {
       self.setObjective(OBJECTIVE_ATTACK);
     });
     if (attackMode && attackMode.label) attackMode.label.fontSize = 16;
-    var defenseMode = app.makeButton(root.node, (this.objective === OBJECTIVE_DEFENSE ? '✓ ' : '') + 'PHÒNG THỦ', 80, 184, 150, 40, function () {
+    var defenseMode = app.makeButton(root.node, (this.objective === OBJECTIVE_DEFENSE ? '✓ ' : '') + 'PHÒNG THỦ', 80, 226, 150, 38, function () {
       self.setObjective(OBJECTIVE_DEFENSE);
     });
     if (defenseMode && defenseMode.label) defenseMode.label.fontSize = 16;
 
-    app.makeLabel(root.node, 'DANH SÁCH TẤN CÔNG', 16, new this.engine.Color(150, 185, 225, 255), 0, 144, 320, 24);
+    var shipConfig = app.makeButton(root.node, 'CẤU HÌNH TÀU · TĂNG TỐC x' + normalizeSpeedTimes(this.repairConfig.speedTimes), 0, 184, 300, 36, function () {
+      self.shipPage = 0;
+      self.configView = 'shipList';
+      self.refreshConfig();
+    });
+    if (shipConfig && shipConfig.label) shipConfig.label.fontSize = 14;
+
+    app.makeLabel(root.node, 'CẤU HÌNH TÀU: sửa thường bằng xăng, tùy chọn Ruby rút ngắn, mỗi tàu riêng', 11, new this.engine.Color(150, 185, 225, 255), 0, 146, 330, 24);
+
+    app.makeLabel(root.node, 'DANH SÁCH TẤN CÔNG', 16, new this.engine.Color(150, 185, 225, 255), 0, 112, 320, 24);
     if (!attackTargets.length) {
-      app.makeLabel(root.node, api ? 'Chưa có thành đã tuyên chiến' : 'Đang tải...', 15, new this.engine.Color(150, 185, 225, 255), 0, 100, 320, 24);
+      app.makeLabel(root.node, api ? 'Chưa có đảo đã tuyên chiến' : 'Đang tải...', 15, new this.engine.Color(150, 185, 225, 255), 0, 78, 320, 24);
     } else {
       for (var i = 0; i < attackTargets.length && i < 3; i++) {
         (function (city) {
           var cityId = num(city.cityId, 0);
-          self.addRow(root.node, self.rowLabel(city, self.attackCityId === cityId, true), 108 - i * 34, function () {
+          self.addRow(root.node, self.rowLabel(city, self.attackCityId === cityId, true), 78 - i * 34, function () {
             self.selectAttackCity(cityId);
           });
         })(attackTargets[i]);
       }
     }
 
-    app.makeLabel(root.node, 'DANH SÁCH PHÒNG THỦ', 16, new this.engine.Color(150, 185, 225, 255), 0, 2, 320, 24);
-    if (!ownCities.length) {
-      app.makeLabel(root.node, api ? 'Chưa có thành của guild' : 'Đang tải...', 15, new this.engine.Color(150, 185, 225, 255), 0, -40, 320, 24);
+    app.makeLabel(root.node, 'DANH SÁCH PHÒNG THỦ', 16, new this.engine.Color(150, 185, 225, 255), 0, -28, 320, 24);
+    if (!defenseTargets.length) {
+      app.makeLabel(root.node, api ? 'Chưa có đảo bị clan khác tấn công' : 'Đang tải...', 15, new this.engine.Color(150, 185, 225, 255), 0, -62, 320, 24);
     } else {
-      var pages = Math.max(1, Math.ceil(ownCities.length / CONFIG_PAGE_SIZE));
+      var pages = Math.max(1, Math.ceil(defenseTargets.length / CONFIG_PAGE_SIZE));
       if (this.defensePage >= pages) this.defensePage = pages - 1;
       if (this.defensePage < 0) this.defensePage = 0;
       var start = this.defensePage * CONFIG_PAGE_SIZE;
-      var visible = ownCities.slice(start, start + CONFIG_PAGE_SIZE);
+      var visible = defenseTargets.slice(start, start + CONFIG_PAGE_SIZE);
       for (var j = 0; j < visible.length; j++) {
         (function (city) {
           var cityId = num(city.cityId, 0);
-          self.addRow(root.node, self.rowLabel(city, self.defenseCityId === cityId, false), -34 - j * 34, function () {
+          self.addRow(root.node, self.rowLabel(city, self.defenseCityId === cityId, false), -62 - j * 34, function () {
             self.selectDefenseCity(cityId);
           });
         })(visible[j]);
       }
       if (pages > 1) {
-        var prev = app.makeButton(root.node, '‹', -110, -172, 56, 30, function () {
+        var prev = app.makeButton(root.node, '‹', -110, -200, 56, 30, function () {
           self.defensePage = Math.max(0, self.defensePage - 1);
           self.refreshConfig();
         });
-        var next = app.makeButton(root.node, '›', 110, -172, 56, 30, function () {
+        var next = app.makeButton(root.node, '›', 110, -200, 56, 30, function () {
           self.defensePage = Math.min(pages - 1, self.defensePage + 1);
           self.refreshConfig();
         });
         if (prev && prev.label) prev.label.fontSize = 20;
         if (next && next.label) next.label.fontSize = 20;
-        app.makeLabel(root.node, (this.defensePage + 1) + '/' + pages, 14, new this.engine.Color(150, 185, 225, 255), 0, -172, 120, 24);
+        app.makeLabel(root.node, (this.defensePage + 1) + '/' + pages, 14, new this.engine.Color(150, 185, 225, 255), 0, -200, 120, 24);
       }
     }
 
-    app.makeLabel(root.node, 'Chọn 1 thành mỗi danh sách. Mục tiêu đang bật nhận tàu rảnh.', 12, new this.engine.Color(150, 185, 225, 255), 0, -218, 330, 34);
+    app.makeLabel(root.node, 'Chỉ hiện đảo đã tuyên chiến/đang bị tấn công. Mọi tàu đủ điều kiện đi theo mục tiêu chung.', 11, new this.engine.Color(150, 185, 225, 255), 0, -240, 330, 34);
     if (this.pauseReason) {
-      app.makeLabel(root.node, 'Trạng thái: ' + this.pauseReason, 13, new this.engine.Color(150, 185, 225, 255), 0, -252, 330, 24);
+      app.makeLabel(root.node, 'Trạng thái: ' + this.pauseReason, 13, new this.engine.Color(150, 185, 225, 255), 0, -274, 330, 24);
+    }
+  };
+
+  CityWarController.prototype.shipDuraText = function (ship) {
+    var fleet = ship && ship.fleet;
+    if (!fleet) return 'DUR ?/?';
+    return 'DUR ' + num(fleet.durability, 0) + '/' + num(fleet.maxDura, 0);
+  };
+
+  CityWarController.prototype.shipStateText = function (fleet, api) {
+    if (!fleet) return '?';
+    var states = api && api.protocol && api.protocol.FleetState || {};
+    var state = num(fleet.state, -1);
+    if (state === num(states.IDLE, 1)) return 'RẢNH';
+    if (state === num(states.MOVING, 2)) return 'DI CHUYỂN';
+    if (state === num(states.REPAIRING, 4)) return 'ĐANG SỬA';
+    if (state === num(states.QUEUING, 5)) return 'XẾP HÀNG';
+    return '?';
+  };
+
+  CityWarController.prototype.repairRemainText = function (api, fleet) {
+    if (!fleet || !fleet.repairing) return '';
+    var remain = num(fleet.repairing.endTs, 0) - serverNow(api);
+    if (!(remain > 0)) return '';
+    return formatDuration(remain);
+  };
+
+  CityWarController.prototype.shipSummaryText = function (ship) {
+    var entry = this.shipRepair(ship.buildingId);
+    return this.shipDuraText(ship) + ' · SỬA THƯỜNG ' + (entry.repair ? 'BẬT' : 'TẮT') + ' · TỐC ' + (entry.speedRuby ? 'BẬT' : 'TẮT');
+  };
+
+  CityWarController.prototype.refreshShipList = function (root, api) {
+    var app = this.app;
+    if (!app || !root) return;
+    var self = this;
+    var color = new this.engine.Color(120, 220, 255, 255);
+    var softColor = new this.engine.Color(150, 185, 225, 255);
+    app.makeLabel(root.node, 'CẤU HÌNH TÀU', 22, color, 0, 280, 320, 34);
+    var close = app.makeButton(root.node, 'X', 150, 310, 44, 44, function () {
+      self.closeConfig();
+    });
+    if (close && close.label) close.label.fontSize = 20;
+    var back = app.makeButton(root.node, '‹ QUAY LẠI', -95, 239, 150, 36, function () {
+      self.configView = 'targets';
+      self.refreshConfig();
+    });
+    if (back && back.label) back.label.fontSize = 14;
+
+    var ships = this.repairShips(api);
+    var pages = Math.max(1, Math.ceil(ships.length / SHIP_PAGE_SIZE));
+    if (this.shipPage >= pages) this.shipPage = pages - 1;
+    if (this.shipPage < 0) this.shipPage = 0;
+    var start = this.shipPage * SHIP_PAGE_SIZE;
+    var visible = ships.slice(start, start + SHIP_PAGE_SIZE);
+    for (var i = 0; i < visible.length; i++) {
+      (function (ship, row) {
+        var y = 198 - row * 82;
+        var btn = app.makeButton(root.node, shipLabel(ship.buildingId) + ' · LỰC CHIẾN ' + powerText(ship.power), 0, y, 300, 38, function () {
+          self.selectedShipId = ship.buildingId;
+          self.configView = 'ship';
+          self.refreshConfig();
+        });
+        if (btn && btn.label) btn.label.fontSize = 15;
+        app.makeLabel(root.node, self.shipSummaryText(ship), 11, softColor, 0, y - 23, 330, 20);
+      })(visible[i], i);
+    }
+    if (pages > 1) {
+      var prev = app.makeButton(root.node, '‹', -110, -44, 56, 30, function () {
+        self.shipPage = Math.max(0, self.shipPage - 1);
+        self.refreshConfig();
+      });
+      var next = app.makeButton(root.node, '›', 110, -44, 56, 30, function () {
+        self.shipPage = Math.min(pages - 1, self.shipPage + 1);
+        self.refreshConfig();
+      });
+      if (prev && prev.label) prev.label.fontSize = 20;
+      if (next && next.label) next.label.fontSize = 20;
+      app.makeLabel(root.node, 'Trang ' + (this.shipPage + 1) + '/' + pages, 13, softColor, 0, -44, 130, 24);
+    }
+
+    var speed = app.makeButton(root.node, 'TĂNG TỐC DI CHUYỂN: ' + (this.useSpeedRuby ? 'BẬT' : 'TẮT') + ' · x' + normalizeSpeedTimes(this.repairConfig.speedTimes), -55, -84, 200, 34, function () {
+      self.toggleSpeedRuby();
+    });
+    if (speed && speed.label) speed.label.fontSize = 10;
+    var minus = app.makeButton(root.node, '-', 80, -84, 34, 34, function () {
+      self.changeSpeedTimes(-1);
+    });
+    var plus = app.makeButton(root.node, '+', 125, -84, 34, 34, function () {
+      self.changeSpeedTimes(1);
+    });
+    if (minus && minus.label) minus.label.fontSize = 18;
+    if (plus && plus.label) plus.label.fontSize = 18;
+
+    var ruby = rubyNum(api);
+    var dura = NaN;
+    if (api && api.constants && api.constants.DURABY_ITEM) {
+      dura = num(safe(function () {
+        return api.bs.model.allItems.getItemNum(api.constants.DURABY_ITEM);
+      }, NaN), NaN);
+    }
+    app.makeLabel(root.node, 'Ruby: ' + (isFinite(ruby) ? ruby : '?') + ' · Xăng sửa: ' + (isFinite(dura) ? dura : '?'), 14, softColor, 0, -126, 330, 24);
+    app.makeLabel(root.node, 'Chọn một tàu để cấu hình sửa thường và tăng tốc riêng.', 10, softColor, 0, -156, 330, 22);
+    app.makeLabel(root.node, 'Sửa thường chỉ dùng xăng, không dùng Ruby.', 10, softColor, 0, -180, 330, 22);
+    app.makeLabel(root.node, 'Tăng tốc di chuyển dùng Ruby; quyền từng tàu lưu theo tài khoản.', 10, softColor, 0, -204, 330, 22);
+    app.makeLabel(root.node, 'Công tắc tăng tốc tổng chỉ có hiệu lực trong phiên.', 10, softColor, 0, -228, 330, 22);
+    if (this.pauseReason) {
+      app.makeLabel(root.node, 'Trạng thái: ' + this.pauseReason, 13, softColor, 0, -258, 330, 24);
+    }
+  };
+
+  CityWarController.prototype.refreshShipConfig = function (root, api) {
+    var app = this.app;
+    if (!app || !root) return;
+    var self = this;
+    var color = new this.engine.Color(120, 220, 255, 255);
+    var softColor = new this.engine.Color(150, 185, 225, 255);
+    var ships = this.repairShips(api);
+    var ship = null;
+    for (var i = 0; i < ships.length; i++) {
+      if (ships[i].buildingId === this.selectedShipId) {
+        ship = ships[i];
+        break;
+      }
+    }
+    if (!ship) {
+      this.configView = 'shipList';
+      this.refreshShipList(root, api);
+      return;
+    }
+    var entry = this.shipRepair(ship.buildingId);
+    app.makeLabel(root.node, shipLabel(ship.buildingId), 22, color, 0, 280, 320, 34);
+    var close = app.makeButton(root.node, 'X', 150, 310, 44, 44, function () {
+      self.closeConfig();
+    });
+    if (close && close.label) close.label.fontSize = 20;
+    app.makeLabel(root.node, 'LỰC CHIẾN ' + powerText(ship.power), 16, color, 0, 246, 320, 26);
+    var back = app.makeButton(root.node, '‹ DANH SÁCH', -95, 212, 150, 36, function () {
+      self.configView = 'shipList';
+      self.refreshConfig();
+    });
+    if (back && back.label) back.label.fontSize = 14;
+
+    var repairRemain = this.repairRemainText(api, ship.fleet);
+    var maxDura = num(ship.fleet && ship.fleet.maxDura, 0);
+    var durability = num(ship.fleet && ship.fleet.durability, 0);
+    var damaged = maxDura > 0 && durability < maxDura;
+    var stateText = repairRemain ? 'ĐANG SỬA THƯỜNG ' + repairRemain : this.shipStateText(ship.fleet, api);
+    app.makeLabel(root.node, this.shipDuraText(ship) + ' · TRẠNG THÁI: ' + stateText, 13, softColor, 0, 168, 330, 24);
+    var manualLabel = repairRemain ? 'ĐANG SỬA THƯỜNG ' + repairRemain : (damaged ? 'SỬA THƯỜNG NGAY (XĂNG)' : 'SỬA THƯỜNG (XĂNG): TÀU ĐẦY');
+    var manual = app.makeButton(root.node, manualLabel, 0, 122, 300, 42, function () {
+      self.manualRepair(ship.buildingId);
+    });
+    if (manual && manual.label) manual.label.fontSize = 15;
+    var repair = app.makeButton(root.node, 'TỰ ĐỘNG SỬA (XĂNG): ' + (entry.repair ? 'BẬT' : 'TẮT'), 0, 74, 300, 42, function () {
+      self.cycleShipRepair(ship.buildingId);
+    });
+    if (repair && repair.label) repair.label.fontSize = 15;
+    var repairRuby = app.makeButton(root.node, 'TĂNG TỐC SỬA (RUBY): ' + (entry.repairRuby ? 'BẬT' : 'TẮT'), 0, 26, 300, 42, function () {
+      self.cycleShipRepairRuby(ship.buildingId);
+    });
+    if (repairRuby && repairRuby.label) repairRuby.label.fontSize = 14;
+    var speed = app.makeButton(root.node, 'TĂNG TỐC DI CHUYỂN (RUBY): ' + (entry.speedRuby ? 'BẬT' : 'TẮT'), 0, -22, 300, 42, function () {
+      self.cycleShipSpeed(ship.buildingId);
+    });
+    if (speed && speed.label) speed.label.fontSize = 14;
+
+    app.makeLabel(root.node, 'SỬA THƯỜNG: chạy theo thời gian, chỉ dùng xăng.', 11, softColor, 0, -64, 330, 22);
+    app.makeLabel(root.node, 'TĂNG TỐC SỬA: sửa thường trước, sau đó dùng Ruby rút ngắn.', 11, softColor, 0, -90, 330, 22);
+    app.makeLabel(root.node, 'TỰ ĐỘNG SỬA: tự bấm sửa thường khi tàu hỏng.', 11, softColor, 0, -116, 330, 22);
+    app.makeLabel(root.node, 'TĂNG TỐC DI CHUYỂN: dùng Ruby khi tàu đang di chuyển.', 11, softColor, 0, -142, 330, 22);
+    app.makeLabel(root.node, 'Tắt các mục không loại tàu khỏi mục tiêu đánh/thủ.', 11, softColor, 0, -168, 330, 22);
+
+    var ruby = rubyNum(api);
+    var dura = NaN;
+    if (api && api.constants && api.constants.DURABY_ITEM) {
+      dura = num(safe(function () {
+        return api.bs.model.allItems.getItemNum(api.constants.DURABY_ITEM);
+      }, NaN), NaN);
+    }
+    app.makeLabel(root.node, 'Ruby: ' + (isFinite(ruby) ? ruby : '?') + ' · Xăng sửa: ' + (isFinite(dura) ? dura : '?'), 14, softColor, 0, -202, 330, 24);
+    app.makeLabel(root.node, 'Cấu hình được lưu theo tài khoản.', 10, softColor, 0, -230, 330, 22);
+    if (this.pauseReason) {
+      app.makeLabel(root.node, 'Trạng thái: ' + this.pauseReason, 13, softColor, 0, -262, 330, 24);
     }
   };
 
@@ -929,7 +1774,11 @@ System.register([], function (_export, _context) {
     CITY_STATE_BATTLING: CITY_STATE_BATTLING,
     OBJECTIVE_ATTACK: OBJECTIVE_ATTACK,
     OBJECTIVE_DEFENSE: OBJECTIVE_DEFENSE,
+    normalizeRepairEntry: normalizeRepairEntry,
+    normalizeRepairConfig: normalizeRepairConfig,
+    powerText: powerText,
     collectDeclaredTargets: collectDeclaredTargets,
+    collectDefenseTargets: collectDefenseTargets,
     collectOwnCities: collectOwnCities,
     collectEligibleFleets: collectEligibleFleets,
     collectIdleFleets: collectIdleFleets,

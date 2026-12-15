@@ -14,31 +14,11 @@ System.register([], function (_export, _context) {
           this.dimNode = null;
           this.iconNode = null;
           this.menuVisible = false;
-          this.modeOpen = false;
-          this.modeBtn = null;
-          this.modeList = null;
-          this.modeOptions = [];
-          this.modeOptionButtons = [];
           this.iconDragStart = null;
           this.iconDragPos = null;
           this.iconDragged = false;
-          this.autoOn = false;
-          this.autoTimer = null;
-          this.autoTicking = false;
-          this.factoryApi = null;
-          this.factoryApiPromise = null;
-          this.autoStatus = 'Auto: OFF';
-          this.lastStatus = '';
-          this.autoStartCooldown = new Map();
-          this.pendingByBuilding = new Map();
-          this.lastCollectAt = 0;
-          this.nextStartAt = 0;
-          this.factoryCursor = 0;
-          this.orderMode = 'low';
           this.appActive = true;
           this.lifecycleBound = false;
-          this.autoBtn = null;
-          this.statusLabel = null;
           this.stageAutoOn = false;
           this.stageAutoTimer = null;
           this.stageAutoTicking = false;
@@ -48,20 +28,32 @@ System.register([], function (_export, _context) {
           this.stagePending = false;
           this.stagePendingAt = 0;
           this.stageAdvancingAt = 0;
+          this.stageAdvancingStage = 0;
           this.stageSkipAt = 0;
+          this.stageSkipStage = 0;
+          this.stageFailAt = 0;
+          this.stageFailStage = 0;
           this.stageOutsideSince = 0;
           this.stageStatus = 'Ải: OFF';
           this.lastStageStatus = '';
           this.stageBtn = null;
           this.stageStatusLabel = null;
+          this.radarAutoOn = false;
+          this.radarStatus = 'TÌNH BÁO: TẮT';
+          this.lastRadarStatus = '';
+          this.radarBtn = null;
+          this.radarStatusLabel = null;
           this.stageReconciled = false;
           this.stageReconciling = false;
           console.log('[QOL] application.js loaded (canonical)');
         }
         init(engine) {
           cc = engine;
+          System.import('./qol_production.js').then(m => m.install(this, engine)).catch(e => console.log('[QOL] production load error: ' + e));
           System.import('./qol_dualcombine.js').then(m => m.install(this, engine)).catch(e => console.log('[QOL] dualcombine load error: ' + e));
           System.import('./qol_citywar.js').then(m => m.install(this, engine)).catch(e => console.log('[QOL] citywar load error: ' + e));
+          System.import('./qol_pirate.js').then(m => m.install(this, engine)).catch(e => console.log('[QOL] pirate load error: ' + e));
+          System.import('./qol_radar.js').then(m => m.install(this, engine)).catch(e => console.log('[QOL] radar load error: ' + e));
           this.bindLifecycle();
           cc.game.onPostBaseInitDelegate.add(this.onPostInitBase.bind(this));
           cc.game.onPostSubsystemInitDelegate.add(this.onPostSystemInit.bind(this));
@@ -80,7 +72,6 @@ System.register([], function (_export, _context) {
             cc.game.on(show, () => {
               this.appActive = true;
               console.log('[QOL] app shown');
-              this.autoTick();
               this.stageTick();
             }, this);
             this.lifecycleBound = true;
@@ -279,6 +270,8 @@ System.register([], function (_export, _context) {
             this.iconNode = null;
             this.menuRoot = null;
             this.dimNode = null;
+            this.radarBtn = null;
+            this.radarStatusLabel = null;
 
             const dim = new cc.Node('QOL_DIM');
             const dimUt = dim.addComponent(cc.UITransform);
@@ -309,7 +302,7 @@ System.register([], function (_export, _context) {
             panel.setPosition(0, 20, 0);
             this.menuRoot = panel;
 
-            this.makeLabel(panel, 'AUTO CHẾ ĐỒ', 34, new cc.Color(120, 220, 255, 255), 0, ph / 2 - 44, pw - 120, 48);
+            this.makeLabel(panel, 'AUTO CHẾ ĐỒ', 30, new cc.Color(120, 220, 255, 255), 12, ph / 2 - 44, pw - 200, 48);
             this.makeLabel(panel, 'Chọn chế độ rồi bật auto', 18, new cc.Color(150, 170, 200, 255), 0, ph / 2 - 80, pw - 40, 26);
 
             const titleBar = new cc.Node('QOL_TITLEBAR');
@@ -338,58 +331,27 @@ System.register([], function (_export, _context) {
             });
             closeBtn.node.setSiblingIndex(panel.children.length - 1);
 
-            this.autoBtn = this.makeButton(panel, 'AUTO: OFF', 0, 135, 330, 72, () => {
-              this.onToggleAuto();
+            this.radarBtn = this.makeButton(panel, 'AUTO TÌNH BÁO: OFF', 0, 90, 330, 52, () => {
+              this.onToggleRadarAuto();
             });
-            this.modeBtn = this.makeButton(panel, this.orderLabel(), 0, 45, 330, 64, () => {
-              this.toggleModeDropdown();
-            });
-            this.modeBtn.label.fontSize = 24;
-            this.modeBtn.label.lineHeight = 28;
-            this.stageBtn = this.makeButton(panel, 'AUTO ẢI: OFF', 0, -50, 330, 64, () => {
+            this.radarBtn.label.fontSize = 22;
+            this.radarBtn.label.lineHeight = 26;
+            this.stageBtn = this.makeButton(panel, 'AUTO ẢI: OFF', 0, 20, 330, 52, () => {
               this.onToggleStageAuto();
             });
-            this.stageBtn.label.fontSize = 24;
-            this.stageBtn.label.lineHeight = 28;
-            this.statusLabel = this.makeLabel(panel, this.autoStatus, 16, new cc.Color(180, 220, 255, 255), 0, -130, 340, 38);
-            this.stageStatusLabel = this.makeLabel(panel, this.stageStatus, 16, new cc.Color(150, 220, 180, 255), 0, -182, 350, 38);
+            this.stageBtn.label.fontSize = 23;
+            this.stageBtn.label.lineHeight = 27;
+            this.radarStatusLabel = this.makeLabel(panel, this.radarStatus, 13, new cc.Color(255, 210, 130, 255), 0, -35, 360, 24);
+            this.stageStatusLabel = this.makeLabel(panel, this.stageStatus, 15, new cc.Color(150, 220, 180, 255), 0, -70, 350, 24);
 
-            this.modeList = new cc.Node('QOL_MODE_LIST');
-            const mlUt = this.modeList.addComponent(cc.UITransform);
-            mlUt.setContentSize(330, 124);
-            const mlG = this.modeList.addComponent(cc.Graphics);
-            this.panel(mlG, 330, 124, 12, new cc.Color(12, 18, 32, 250), new cc.Color(80, 160, 255, 255));
-            this.modeList.on(cc.Node.EventType.TOUCH_START, (e) => { e.propagationStopped = true; }, this);
-            this.modeList.on(cc.Node.EventType.TOUCH_MOVE, (e) => { e.propagationStopped = true; }, this);
-            this.modeList.on(cc.Node.EventType.TOUCH_END, (e) => { e.propagationStopped = true; }, this);
-            this.modeList.on(cc.Node.EventType.TOUCH_CANCEL, (e) => { e.propagationStopped = true; }, this);
-            panel.addChild(this.modeList);
-            this.modeList.setPosition(0, -10, 0);
-            this.modeList.active = false;
-            this.modeOptions = [
-              { key: 'low', label: 'LOW>HIGH' },
-              { key: 'high', label: 'HIGH>LOW' }
-            ];
-            this.modeOptionButtons = [];
-            for (let i = 0; i < this.modeOptions.length; i++) {
-              const opt = this.modeOptions[i];
-              const b = this.makeButton(this.modeList, opt.label, 0, 28 - i * 56, 300, 50, () => {
-                this.setOrderMode(opt.key);
-              });
-              this.modeOptionButtons.push(b);
-            }
-            this.refreshModeOptions();
-
-            this.autoBtn.label.string = 'AUTO: ' + (this.autoOn ? 'BẬT' : 'TẮT');
-            this.modeBtn.label.string = this.orderLabel();
             this.stageBtn.label.string = 'AUTO ẢI: ' + (this.stageAutoOn ? 'BẬT' : 'TẮT');
-            this.statusLabel.string = this.autoStatus;
+            this.radarBtn.label.string = 'AUTO TÌNH BÁO: ' + (this.radarAutoOn ? 'BẬT' : 'TẮT');
+            this.radarStatusLabel.string = this.radarStatus;
             this.stageStatusLabel.string = this.stageStatus;
 
             this.menuRoot.active = false;
             this.dimNode.active = false;
             this.menuVisible = false;
-            this.modeOpen = false;
 
             this.iconNode = this.makeIcon(parent, sw, sh);
 
@@ -408,97 +370,36 @@ System.register([], function (_export, _context) {
           this.menuVisible = v;
           if (this.menuRoot) this.menuRoot.active = v;
           if (this.dimNode) this.dimNode.active = v;
-          if (!v) this.closeModeDropdown();
           this.bringToFront();
           console.log('[QOL] menu ' + (v ? 'shown' : 'hidden'));
-        }
-        setAutoStatus(s) {
-          this.autoStatus = s;
-          if (s === this.lastStatus) return;
-          this.lastStatus = s;
-          if (this.statusLabel && this.statusLabel.isValid) this.statusLabel.string = s;
-          console.log('[QOL] ' + s);
         }
         setStageStatus(s) {
           this.stageStatus = s;
           if (s === this.lastStageStatus) return;
           this.lastStageStatus = s;
-          if (this.stageStatusLabel && this.stageStatusLabel.isValid) this.stageStatusLabel.string = s;
+          if (this.stageStatusLabel && this.stageStatusLabel.isValid)
+            this.stageStatusLabel.string = s;
           console.log('[QOL] ' + s);
         }
-        orderLabel() {
-          return 'CHẾ ĐỘ: ' + (this.orderMode === 'low' ? 'LOW>HIGH' : 'HIGH>LOW') + ' ▾';
+        setRadarStatus(s) {
+          this.radarStatus = s;
+          if (s === this.lastRadarStatus) return;
+          this.lastRadarStatus = s;
+          if (this.radarStatusLabel && this.radarStatusLabel.isValid)
+            this.radarStatusLabel.string = s;
+          console.log('[QOL] ' + s);
         }
-        modeLabel() {
-          return this.orderMode === 'low' ? 'LOW>HIGH' : 'HIGH>LOW';
-        }
-        refreshModeOptions() {
-          if (!this.modeOptionButtons) return;
-          for (let i = 0; i < this.modeOptionButtons.length; i++) {
-            const b = this.modeOptionButtons[i];
-            const opt = this.modeOptions[i];
-            if (b && b.label && b.label.isValid) {
-              b.label.string = (opt.key === this.orderMode ? '✓ ' : '') + opt.label;
-            }
-          }
-        }
-        toggleModeDropdown() {
-          this.setModeDropdown(!this.modeOpen);
-        }
-        setModeDropdown(open) {
-          this.modeOpen = !!open;
-          if (this.modeList) this.modeList.active = this.modeOpen;
-          this.refreshModeOptions();
-          this.bringToFront();
-          console.log('[QOL] mode dropdown ' + (this.modeOpen ? 'shown' : 'hidden'));
-        }
-        closeModeDropdown() {
-          if (this.modeOpen || (this.modeList && this.modeList.active)) this.setModeDropdown(false);
-        }
-        setOrderMode(mode) {
-          if (mode !== 'low' && mode !== 'high') return;
-          this.orderMode = mode;
-          if (this.modeBtn && this.modeBtn.label && this.modeBtn.label.isValid) {
-            this.modeBtn.label.string = this.orderLabel();
-          }
-          this.refreshModeOptions();
-          this.closeModeDropdown();
-          console.log('[QOL] order mode ' + this.orderMode);
-          if (this.autoOn) {
-            this.autoTick();
+        onToggleRadarAuto() {
+          const controller = this.__qolRadar;
+          if (controller && typeof controller.toggleAuto === 'function') {
+            this.radarAutoOn = !!controller.toggleAuto();
           } else {
-            this.setAutoStatus('Order: ' + this.modeLabel());
+            this.radarAutoOn = !this.radarAutoOn;
           }
-        }
-        async loadFactoryApi() {
-          if (this.factoryApi) return this.factoryApi;
-          if (this.factoryApiPromise) return this.factoryApiPromise;
-          this.factoryApiPromise = Promise.all([
-            System.import('chunks:///_virtual/FactoryUtil.ts'),
-            System.import('chunks:///_virtual/BSEntry.ts'),
-            System.import('chunks:///_virtual/GameUtils.ts'),
-            System.import('chunks:///_virtual/PlayerUtil.ts'),
-            System.import('chunks:///_virtual/VipUtil.ts'),
-            System.import('chunks:///_virtual/NetworkManager.ts'),
-            System.import('chunks:///_virtual/ProtocolCodec.js')
-          ]).then((mods) => {
-            this.factoryApi = {
-              FactoryUtil: mods[0].FactoryUtil,
-              BSEntry: mods[1].BSEntry,
-              GameUtils: mods[2].GameUtils,
-              PlayerUtil: mods[3].PlayerUtil,
-              VipUtil: mods[4].VipUtil,
-              NetworkManager: mods[5].NetworkManager,
-              newMsg: mods[6].newMsg
-            };
-            console.log('[QOL] factory api ready');
-            return this.factoryApi;
-          }).catch((e) => {
-            this.factoryApiPromise = null;
-            console.log('[QOL] factory api error: ' + e + ' stack=' + (e && e.stack));
-            throw e;
-          });
-          return this.factoryApiPromise;
+          if (this.radarBtn && this.radarBtn.label && this.radarBtn.label.isValid) {
+            this.radarBtn.label.string = 'AUTO TÌNH BÁO: ' + (this.radarAutoOn ? 'BẬT' : 'TẮT');
+          }
+          console.log('[QOL] radar auto ' + (this.radarAutoOn ? 'on' : 'off'));
         }
         async loadStageApi() {
           if (this.stageApi) return this.stageApi;
@@ -522,6 +423,7 @@ System.register([], function (_export, _context) {
               UIManager: mods[4].UIManager,
               UIWindowType: mods[5].UIWindowType,
               StorageForeverKey: mods[6].StorageForeverKey,
+              StorageCookieKey: mods[6].StorageCookieKey,
               EBattleType: mods[7].EBattleType,
               BattleManager: mods[8].BattleManager
             };
@@ -556,6 +458,51 @@ System.register([], function (_export, _context) {
             return null;
           }
         }
+        setStageFastSkip(enabled, api) {
+          const a = api || this.stageApi;
+          if (!a) return;
+          try {
+            const storage = a.BSEntry && a.BSEntry.storage;
+            if (!storage) return;
+            const key = (a.StorageCookieKey && a.StorageCookieKey.TEST_SKIP_SECONDS) || 'TEST_SKIP_SECONDS';
+            const marker = 'QOL_STAGE_FAST_SKIP';
+            if (enabled) {
+              let already = false;
+              try {
+                if (storage.hasPrivateCookieForDay) {
+                  already = !!storage.hasPrivateCookieForDay(key);
+                } else if (storage.getPrivateCookie && storage.getDayKey) {
+                  already = storage.getPrivateCookie(key) === storage.getDayKey();
+                }
+              } catch (e) {
+              }
+              if (!already) {
+                if (storage.setPrivateCookieForDay) {
+                  storage.setPrivateCookieForDay(key);
+                } else if (storage.setPrivateCookie && storage.getDayKey) {
+                  storage.setPrivateCookie(key, storage.getDayKey());
+                } else {
+                  return;
+                }
+                storage.setPrivateCookie(marker, 1);
+                console.log('[QOL] stage fast skip cookie on');
+              }
+            } else {
+              let owned = 0;
+              try {
+                if (storage.getPrivateNumber) owned = storage.getPrivateNumber(marker, 0);
+              } catch (e) {
+              }
+              if (owned === 1 && storage.remove) {
+                storage.remove(key);
+                storage.setPrivateCookie(marker, 0);
+                console.log('[QOL] stage fast skip cookie off');
+              }
+            }
+          } catch (e) {
+            console.log('[QOL] stage fast skip cookie error: ' + e);
+          }
+        }
         async reconcileStageAuto() {
           if (this.stageReconciled || this.stageReconciling) return;
           this.stageReconciling = true;
@@ -571,7 +518,10 @@ System.register([], function (_export, _context) {
             if (storage.getPrivateNumber('QOL_STAGE_AUTO', 0)) {
               storage.setPrivateCookie(api.StorageForeverKey.AUTO_STATE_BATTLE, 0);
               storage.setPrivateCookie('QOL_STAGE_AUTO', 0);
+              this.setStageFastSkip(false, api);
               console.log('[QOL] cleared stale stage auto');
+            } else if (storage.getPrivateNumber('QOL_STAGE_FAST_SKIP', 0) === 1) {
+              this.setStageFastSkip(false, api);
             }
             this.stageReconciled = true;
           } catch (e) {
@@ -623,7 +573,11 @@ System.register([], function (_export, _context) {
           this.stageAutoOn = true;
           this.stagePending = false;
           this.stageAdvancingAt = 0;
+          this.stageAdvancingStage = 0;
           this.stageSkipAt = 0;
+          this.stageSkipStage = 0;
+          this.stageFailAt = 0;
+          this.stageFailStage = 0;
           this.stageNextAt = 0;
           this.stageOutsideSince = 0;
           if (this.stageBtn && this.stageBtn.label && this.stageBtn.label.isValid) {
@@ -632,6 +586,7 @@ System.register([], function (_export, _context) {
           try {
             api.BSEntry.storage.setPrivateCookie('QOL_STAGE_AUTO', 1);
             api.BSEntry.storage.setPrivateCookie(api.StorageForeverKey.AUTO_STATE_BATTLE, 1);
+            this.setStageFastSkip(true, api);
           } catch (e) {
             console.log('[QOL] stage cookie error: ' + e);
           }
@@ -653,7 +608,11 @@ System.register([], function (_export, _context) {
           this.stageAutoOn = false;
           this.stagePending = false;
           this.stageAdvancingAt = 0;
+          this.stageAdvancingStage = 0;
           this.stageSkipAt = 0;
+          this.stageSkipStage = 0;
+          this.stageFailAt = 0;
+          this.stageFailStage = 0;
           this.stageOutsideSince = 0;
           if (this.stageAutoTimer) {
             clearInterval(this.stageAutoTimer);
@@ -662,6 +621,7 @@ System.register([], function (_export, _context) {
           if (this.stageBtn && this.stageBtn.label && this.stageBtn.label.isValid) {
             this.stageBtn.label.string = 'AUTO ẢI: TẮT';
           }
+          this.setStageFastSkip(false);
           this.clearOfficialStageAuto();
           this.setStageStatus('Ải: OFF' + (reason ? ' | ' + reason : ''));
           if (wasOn) console.log('[QOL] stage auto off ' + (reason || ''));
@@ -686,22 +646,69 @@ System.register([], function (_export, _context) {
         tryStageSkip(api, ui, stage) {
           try {
             const now = Date.now();
-            if (this.stageSkipAt && now - this.stageSkipAt < 2000) return false;
+            if (stage === 5) return false;
+            const battle = api.BattleManager.instance.getBattleInc(api.EBattleType.MainLine);
+            if (!battle || battle.isEnd) return false;
+            if (battle.isStart === false) return false;
+            if (this.stageSkipStage === stage && this.stageSkipAt && now - this.stageSkipAt < 500) return false;
             const w = ui.getWindow(api.UIWindowType.PVE_BATTLE_VIEW);
             const v = w && w.view;
-            if (!v || !v._btn_skip || !v._btn_skip.visible) return false;
+            if (!v) return false;
+            this.stageSkipStage = stage;
             this.stageSkipAt = now;
-            if (v._onBtnSkip) {
+            if (typeof v._skipEndTime === 'number') v._skipEndTime = 0;
+            if (v._btn_skip) v._btn_skip.visible = true;
+            if (battle.skipBattle) {
+              battle.skipBattle();
+            } else if (v._onBtnSkip) {
               v._onBtnSkip();
             } else {
-              const battle = api.BattleManager.instance.getBattleInc(api.EBattleType.MainLine);
-              if (!battle || !battle.skipBattle) return false;
-              battle.skipBattle();
+              return false;
             }
-            console.log('[QOL] stage skip ' + stage);
+            this.stageNextAt = now + 2500;
+            console.log('[QOL] stage skip fast ' + stage);
             return true;
           } catch (e) {
             console.log('[QOL] stage skip error: ' + e);
+            return false;
+          }
+        }
+        retryStageAfterFail(api, ui, stage) {
+          try {
+            const now = Date.now();
+            const same = this.stageFailStage === stage && this.stageFailAt;
+            if (same && now - this.stageFailAt < 1500) {
+              this.setStageStatus('Ải ' + stage + ' | đang thử lại');
+              return true;
+            }
+            const w = ui.getWindow(api.UIWindowType.BATTLE_FAILED_POP);
+            const v = w && w.view;
+            this.stageFailStage = stage;
+            this.stageFailAt = now;
+            this.stagePending = true;
+            this.stagePendingAt = now;
+            this.stageNextAt = now + 3000;
+            this.stageAdvancingAt = 0;
+            this.stageAdvancingStage = 0;
+            this.stageSkipAt = 0;
+            this.stageSkipStage = 0;
+            if (!same && v && v._onBtnFightAgain) {
+              this.setStageStatus('Ải ' + stage + ' | thua, thử lại');
+              console.log('[QOL] stage retry after fail ' + stage);
+              v._onBtnFightAgain();
+              return true;
+            }
+            this.setStageStatus('Ải ' + stage + ' | thua, thử lại');
+            console.log('[QOL] stage retry force ' + stage);
+            if (v && v._closeSelf) {
+              v._closeSelf();
+            } else if (w && w.close) {
+              w.close();
+            }
+            api.StageUtil.stageFight(stage);
+            return true;
+          } catch (e) {
+            console.log('[QOL] stage retry error: ' + e);
             return false;
           }
         }
@@ -745,9 +752,12 @@ System.register([], function (_export, _context) {
             const winOpen = ui.isOpenedWindow(api.UIWindowType.STAGE_BATTLE_WIN_POP);
             const failOpen = ui.isOpenedWindow(api.UIWindowType.BATTLE_FAILED_POP);
             if (failOpen) {
-              this.stopStageAuto('thua ải ' + stage);
+              if (this.retryStageAfterFail(api, ui, stage)) return;
+              this.setStageStatus('Ải ' + stage + ' | thua, chờ thử lại');
               return;
             }
+            this.stageFailAt = 0;
+            this.stageFailStage = 0;
             if (winOpen) {
               if (!this.stagePending) {
                 this.stagePending = true;
@@ -763,10 +773,11 @@ System.register([], function (_export, _context) {
                 return;
               }
               const now = Date.now();
-              if (this.stageAdvancingAt && now - this.stageAdvancingAt < 10000) {
+              if (this.stageAdvancingStage === stage && this.stageAdvancingAt && now - this.stageAdvancingAt < 3000) {
                 this.setStageStatus('Ải ' + stage + ' | đang qua ải');
                 return;
               }
+              this.stageAdvancingStage = stage;
               this.stageAdvancingAt = now;
               this.setStageStatus('Ải ' + stage + ' | qua ải ngay');
               try {
@@ -788,6 +799,7 @@ System.register([], function (_export, _context) {
             if (battle) {
               this.stagePending = false;
               this.stageAdvancingAt = 0;
+              this.stageAdvancingStage = 0;
               if (this.tryStageSkip(api, ui, stage)) {
                 this.setStageStatus('Ải ' + stage + ' | bỏ qua trận');
               } else {
@@ -811,268 +823,6 @@ System.register([], function (_export, _context) {
             this.setStageStatus('Ải: error');
           } finally {
             this.stageAutoTicking = false;
-          }
-        }
-        async onToggleAuto() {
-          if (this.autoOn) {
-            this.setAuto(false);
-            return;
-          }
-          this.setAutoStatus('Auto: loading...');
-          try {
-            await this.loadFactoryApi();
-            this.setAuto(true);
-          } catch (e) {
-            this.setAuto(false);
-            this.setAutoStatus('Auto: API error');
-          }
-        }
-        setAuto(on) {
-          this.autoOn = on;
-          if (this.autoBtn && this.autoBtn.label && this.autoBtn.label.isValid) {
-            this.autoBtn.label.string = 'AUTO: ' + (on ? 'BẬT' : 'TẮT');
-          }
-          if (on) {
-            if (!this.autoTimer) this.autoTimer = setInterval(() => this.autoTick(), 1000);
-            this.setAutoStatus('Auto: ON | ' + (this.orderMode === 'low' ? 'LOW>HIGH' : 'HIGH>LOW'));
-            this.autoTick();
-          } else {
-            if (this.autoTimer) {
-              clearInterval(this.autoTimer);
-              this.autoTimer = null;
-            }
-            this.setAutoStatus('Auto: OFF');
-          }
-        }
-        maxProductStock(api) {
-          try {
-            const v = (api.PlayerUtil.paramOf('产品存量初始上限') || 0) + (api.VipUtil.effect('加工品存量上限') || 0);
-            return v > 0 ? v : 999999;
-          } catch (e) {
-            return 999999;
-          }
-        }
-        getFactoryBuildings(water) {
-          const all = water.getAllBuilding ? water.getAllBuilding() : [];
-          const out = [];
-          for (let i = 0; i < all.length; i++) {
-            const b = all[i];
-            if (!b || !b.isFactory || !b.isFactory()) continue;
-            if (!b.factory || !b.factory.factoryQ) continue;
-            out.push(b);
-          }
-          return out;
-        }
-        countFinishedProduct(buildings, itemId) {
-          let n = 0;
-          for (let i = 0; i < buildings.length; i++) {
-            const fp = buildings[i].factory.finishedProducts || [];
-            for (let j = 0; j < fp.length; j++) {
-              if (fp[j].id === itemId) n += fp[j].num || 0;
-            }
-          }
-          return n;
-        }
-        pendingProductCount(itemId) {
-          let n = 0;
-          this.pendingByBuilding.forEach((arr) => {
-            for (let i = 0; i < arr.length; i++) {
-              if (arr[i].productId === itemId) n++;
-            }
-          });
-          return n;
-        }
-        pendingQueueCount(buildingId) {
-          const arr = this.pendingByBuilding.get(buildingId);
-          return arr ? arr.length : 0;
-        }
-        pendingCostReserved(itemId) {
-          let n = 0;
-          this.pendingByBuilding.forEach((arr) => {
-            for (let i = 0; i < arr.length; i++) {
-              const cost = arr[i].cost || [];
-              for (let j = 0; j < cost.length; j++) {
-                if (cost[j][0] === itemId) n += cost[j][1] || 0;
-              }
-            }
-          });
-          return n;
-        }
-        countQueuedProduct(buildings, itemId) {
-          let n = this.pendingProductCount(itemId);
-          for (let i = 0; i < buildings.length; i++) {
-            const q = buildings[i].factory.factoryQ || [];
-            for (let j = 0; j < q.length; j++) {
-              if (q[j].productId === itemId) n++;
-            }
-          }
-          return n;
-        }
-        isAssetsEnoughWithPending(api, costItem) {
-          if (!costItem || !costItem.length) return true;
-          try {
-            if (!api.GameUtils.isAssetsEnough(costItem)) return false;
-          } catch (e) {
-            return false;
-          }
-          for (let i = 0; i < costItem.length; i++) {
-            const itemId = costItem[i][0];
-            const need = costItem[i][1] || 0;
-            if (!need) continue;
-            const have = api.GameUtils.getAssetNum(itemId) || 0;
-            if (have - this.pendingCostReserved(itemId) < need) return false;
-          }
-          return true;
-        }
-        addPending(buildingId, recipe, queueLenAtSend, now) {
-          const cost = (recipe.costItem || []).map((c) => [c[0], c[1] || 0]);
-          let arr = this.pendingByBuilding.get(buildingId);
-          if (!arr) {
-            arr = [];
-            this.pendingByBuilding.set(buildingId, arr);
-          }
-          arr.push({
-            productId: recipe.itemId,
-            queueLenAtSend,
-            at: now,
-            cost
-          });
-        }
-        removeLastPending(buildingId) {
-          const arr = this.pendingByBuilding.get(buildingId);
-          if (!arr || !arr.length) return;
-          arr.pop();
-          if (!arr.length) this.pendingByBuilding.delete(buildingId);
-        }
-        prunePending(byId, now) {
-          this.pendingByBuilding.forEach((arr, buildingId) => {
-            const b = byId.get(buildingId);
-            const qLen = b && b.factory && b.factory.factoryQ ? b.factory.factoryQ.length : 0;
-            while (arr.length && (now - arr[0].at > 10000 || qLen > arr[0].queueLenAtSend)) {
-              arr.shift();
-            }
-            if (!arr.length) this.pendingByBuilding.delete(buildingId);
-          });
-        }
-        pickRecipe(api, b, buildings) {
-          const list = api.FactoryUtil.produceCfgs(b.buildType) || [];
-          if (!list.length) return null;
-          const maxStock = this.maxProductStock(api);
-          const recipes = [];
-          for (let i = 0; i < list.length; i++) {
-            const r = list[i];
-            if (!r || !r.itemId || !Array.isArray(r.costItem) || !r.costItem.length) continue;
-            if (b.level < (r.unlockLevel || 0)) continue;
-            recipes.push(r);
-          }
-          recipes.sort((a, b2) => {
-            const levelA = a.unlockLevel || 0;
-            const levelB = b2.unlockLevel || 0;
-            if (levelA !== levelB) return this.orderMode === 'low' ? levelA - levelB : levelB - levelA;
-            const timeA = a.produceTime || 0;
-            const timeB = b2.produceTime || 0;
-            return this.orderMode === 'low' ? timeA - timeB : timeB - timeA;
-          });
-          for (let i = 0; i < recipes.length; i++) {
-            const r = recipes[i];
-            const queued = this.countQueuedProduct(buildings, r.itemId);
-            const stock = (api.GameUtils.getAssetNum(r.itemId) || 0) + this.countFinishedProduct(buildings, r.itemId);
-            if (stock + queued >= maxStock) continue;
-            if (!this.isAssetsEnoughWithPending(api, r.costItem)) continue;
-            return r;
-          }
-          return null;
-        }
-        async autoTick() {
-          if (!this.autoOn || this.autoTicking || !this.appActive) return;
-          this.autoTicking = true;
-          try {
-            const api = await this.loadFactoryApi();
-            const water = api.BSEntry.model.water;
-            if (!water) {
-              this.setAutoStatus('Auto: waiting login');
-              return;
-            }
-            const now = Date.now();
-            const buildings = this.getFactoryBuildings(water);
-            const byId = new Map();
-            for (let i = 0; i < buildings.length; i++) byId.set(buildings[i].id, buildings[i]);
-            this.prunePending(byId, now);
-            if (now - this.lastCollectAt >= 8000) {
-              this.lastCollectAt = now;
-              try {
-                api.FactoryUtil.batchGotFactoryProduce();
-              } catch (e) {
-              }
-            }
-            let official = false;
-            try {
-              const serverNow = api.BSEntry.timer.getServerTime();
-              official = !!(water.autoProduceForever || (water.autoProduceEndTime || 0) > serverNow);
-            } catch (e) {
-            }
-            if (official) {
-              this.setAutoStatus('Auto: ON | official active');
-              return;
-            }
-            if (!buildings.length) {
-              this.setAutoStatus('Auto: ON | no factory');
-              return;
-            }
-            if (now < this.nextStartAt) return;
-            const queueMax = api.FactoryUtil.param('制造位上限') || 6;
-            let queueFull = 0;
-            let start = null;
-            const n = buildings.length;
-            for (let offset = 0; offset < n; offset++) {
-              const idx = (this.factoryCursor + offset) % n;
-              const b = buildings[idx];
-              const pending = this.pendingQueueCount(b.id);
-              if (b.factory.factoryQ.length + pending >= queueMax) {
-                queueFull++;
-                continue;
-              }
-              const last = this.autoStartCooldown.get(b.id) || 0;
-              if (now - last < 2500) continue;
-              const recipe = this.pickRecipe(api, b, buildings);
-              if (!recipe) continue;
-              start = {
-                b,
-                recipe,
-                idx
-              };
-              break;
-            }
-            if (!start) {
-              this.setAutoStatus(queueFull === buildings.length ? 'Auto: ON | all queues full' : 'Auto: ON | waiting resources/stock');
-              return;
-            }
-            const b = start.b;
-            const recipe = start.recipe;
-            const queueLen = b.factory.factoryQ.length;
-            const msg = api.newMsg('StartFactoryProduceRequest', {
-              buildingId: b.id,
-              productId: recipe.itemId
-            });
-            this.addPending(b.id, recipe, queueLen, now);
-            try {
-              api.NetworkManager.instance.sendMessage(msg, () => {
-                console.log('[QOL] start response ' + b.id);
-              });
-            } catch (e) {
-              this.removeLastPending(b.id);
-              throw e;
-            }
-            this.autoStartCooldown.set(b.id, now);
-            this.nextStartAt = now + 1200;
-            this.factoryCursor = (start.idx + 1) % buildings.length;
-            console.log('[QOL] auto start ' + b.buildType + ' ' + b.id + ' -> ' + recipe.itemId + ' order=' + this.orderMode);
-            this.setAutoStatus('Auto: ON | ' + (this.orderMode === 'low' ? 'LOW>HIGH' : 'HIGH>LOW') + ' | queued ' + b.buildType);
-          } catch (e) {
-            console.log('[QOL] auto error: ' + e + ' stack=' + (e && e.stack));
-            this.setAutoStatus('Auto: error');
-          } finally {
-            this.autoTicking = false;
           }
         }
       });
