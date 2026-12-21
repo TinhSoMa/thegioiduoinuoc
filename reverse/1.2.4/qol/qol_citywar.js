@@ -22,7 +22,7 @@ System.register([], function (_export, _context) {
   var CITY_STATE_BATTLING = 2;
   var OBJECTIVE_ATTACK = 'attack';
   var OBJECTIVE_DEFENSE = 'defense';
-  var CONFIG_PAGE_SIZE = 4;
+  var CONFIG_PAGE_SIZE = 3;
   var SHIP_PAGE_SIZE = 3;
   var API_URLS = [
     'chunks:///_virtual/WarUtil.ts',
@@ -37,6 +37,14 @@ System.register([], function (_export, _context) {
 
   var apiPromise = null;
   var apiRetryAt = 0;
+
+  function uiWidth(app) {
+    return app && typeof app.getUiWidth === 'function' ? app.getUiWidth() : 660;
+  }
+
+  function uiHeight(app) {
+    return app && typeof app.getUiHeight === 'function' ? app.getUiHeight() : 1160;
+  }
 
   function log(msg) {
     console.log('[QOL-CW] ' + msg);
@@ -1288,9 +1296,13 @@ System.register([], function (_export, _context) {
     var btn = this.menuButton;
     if (!btn || !btn.node || !btn.node.isValid || !btn.label) return;
     var label = this.menuLabel();
-    if (label === this.lastMenuLabel) return;
-    this.lastMenuLabel = label;
-    btn.label.string = label;
+    if (label !== this.lastMenuLabel) {
+      this.lastMenuLabel = label;
+      btn.label.string = label;
+    }
+    if (this.app && typeof this.app.setButtonVariant === 'function') {
+      this.app.setButtonVariant(btn, this.enabled ? 'on' : 'default');
+    }
   };
 
   CityWarController.prototype.attachMenuButton = function () {
@@ -1304,13 +1316,11 @@ System.register([], function (_export, _context) {
       return;
     }
     var self = this;
-    var btn = app.makeButton(panel, this.menuLabel(), 0, -286, 330, 56, function () {
+    var y = app && typeof app.getMenuButtonY === 'function' ? app.getMenuButtonY('citywar') : -18;
+    var w = app && typeof app.getUiWidth === 'function' ? app.getUiWidth() - 40 : 620;
+    var btn = app.makeButton(panel, this.menuLabel(), 0, y, w, 88, function () {
       self.openConfig();
-    });
-    if (btn && btn.label) {
-      btn.label.fontSize = 18;
-      btn.label.lineHeight = 22;
-    }
+    }, { fontSize: 24, lineHeight: 29, radius: 18, wrap: true, variant: this.enabled ? 'on' : 'default' });
     this.menuButton = btn;
     this.lastMenuLabel = '';
     this.refreshMenuButton();
@@ -1324,7 +1334,9 @@ System.register([], function (_export, _context) {
       return;
     }
     var self = this;
-    var root = app.makeButton(app.menuRoot, ' ', 0, 0, 360, 680, function () {});
+    var root = app.makeButton(app.menuRoot, ' ', 0, 0, uiWidth(app), uiHeight(app), function () {}, {
+      variant: 'panel', press: false, radius: 24, hideLabel: true
+    });
     if (!root || !root.node) return;
     root.node.setSiblingIndex(app.menuRoot.children.length - 1);
     this.configRoot = root;
@@ -1333,6 +1345,7 @@ System.register([], function (_export, _context) {
     this.refreshConfig();
     if (this.configTimer) clearInterval(this.configTimer);
     this.configTimer = setInterval(function () {
+      if (app && app.pointerDown) return;
       if (self.configRoot && self.configRoot.node && self.configRoot.node.isValid) self.refreshConfig();
     }, 1500);
     loadApi().then(function (api) {
@@ -1404,7 +1417,7 @@ System.register([], function (_export, _context) {
   };
 
   CityWarController.prototype.rowLabel = function (city, selected, withCounts) {
-    var name = shortName(city.cityName || ('#' + num(city.cityId, 0)), 12);
+    var name = shortName(city.cityName || ('#' + num(city.cityId, 0)), 26);
     var label = (selected ? '✓ ' : '○ ') + name + ' L' + num(city.level, 0);
     if (withCounts) {
       var atk = num(city.priorityAtkFleetNum, 0) + num(city.attackFleetNum, 0);
@@ -1416,12 +1429,11 @@ System.register([], function (_export, _context) {
 
   CityWarController.prototype.addRow = function (root, text, y, onClick) {
     var app = this.app;
-    var btn = app.makeButton(root, text, 0, y, 320, 30, onClick);
-    if (btn && btn.label) {
-      btn.label.fontSize = 16;
-      btn.label.lineHeight = 18;
-    }
-    return btn;
+    var pw = uiWidth(app);
+    var selected = String(text).charAt(0) === '✓';
+    return app.makeButton(root, text, 0, y, pw - 40, 64, onClick, {
+      fontSize: 21, lineHeight: 25, radius: 14, wrap: true, variant: selected ? 'on' : 'default'
+    });
   };
 
   CityWarController.prototype.refreshConfig = function () {
@@ -1456,55 +1468,62 @@ System.register([], function (_export, _context) {
     }
 
     var self = this;
-    app.makeLabel(root.node, 'CHỌN MỤC TIÊU', 24, new this.engine.Color(120, 220, 255, 255), 0, 310, 280, 36);
-    var close = app.makeButton(root.node, 'X', 150, 310, 44, 44, function () {
+    var Color = this.engine.Color;
+    var pw = uiWidth(app);
+    var ph = uiHeight(app);
+    var innerW = pw - 40;
+    var halfW = Math.floor((innerW - 16) / 2);
+    var halfX = Math.floor(halfW / 2) + 8;
+    var soft = new Color(175, 200, 232, 255);
+    var cyan = new Color(120, 225, 255, 255);
+
+    app.makeLabel(root.node, 'CHỌN MỤC TIÊU', 32, cyan, -20, ph / 2 - 64, pw - 180, 52, { lineHeight: 38 });
+    app.makeButton(root.node, 'X', pw / 2 - 48, ph / 2 - 48, 64, 64, function () {
       self.closeConfig();
-    });
-    if (close && close.label) close.label.fontSize = 20;
+    }, { variant: 'close', fontSize: 30, radius: 18 });
 
-    var autoBtn = app.makeButton(root.node, 'AUTO: ' + (this.enabled ? 'BẬT' : 'TẮT'), 0, 268, 300, 44, function () {
+    app.makeButton(root.node, 'AUTO: ' + (this.enabled ? 'BẬT' : 'TẮT'), 0, ph / 2 - 144, innerW, 68, function () {
       self.toggle();
-    });
-    if (autoBtn && autoBtn.label) {
-      autoBtn.label.fontSize = 20;
-      autoBtn.label.lineHeight = 24;
-    }
+    }, { fontSize: 28, lineHeight: 34, radius: 18, variant: this.enabled ? 'on' : 'default' });
 
-    var attackMode = app.makeButton(root.node, (this.objective === OBJECTIVE_ATTACK ? '✓ ' : '') + 'TẤN CÔNG', -80, 226, 150, 38, function () {
+    app.makeButton(root.node, (this.objective === OBJECTIVE_ATTACK ? '✓ ' : '') + 'TẤN CÔNG', -halfX, ph / 2 - 224, halfW, 62, function () {
       self.setObjective(OBJECTIVE_ATTACK);
-    });
-    if (attackMode && attackMode.label) attackMode.label.fontSize = 16;
-    var defenseMode = app.makeButton(root.node, (this.objective === OBJECTIVE_DEFENSE ? '✓ ' : '') + 'PHÒNG THỦ', 80, 226, 150, 38, function () {
+    }, { fontSize: 23, radius: 16, variant: this.objective === OBJECTIVE_ATTACK ? 'tabOn' : 'secondary' });
+    app.makeButton(root.node, (this.objective === OBJECTIVE_DEFENSE ? '✓ ' : '') + 'PHÒNG THỦ', halfX, ph / 2 - 224, halfW, 62, function () {
       self.setObjective(OBJECTIVE_DEFENSE);
-    });
-    if (defenseMode && defenseMode.label) defenseMode.label.fontSize = 16;
+    }, { fontSize: 23, radius: 16, variant: this.objective === OBJECTIVE_DEFENSE ? 'tabOn' : 'secondary' });
 
-    var shipConfig = app.makeButton(root.node, 'CẤU HÌNH TÀU · TĂNG TỐC x' + normalizeSpeedTimes(this.repairConfig.speedTimes), 0, 184, 300, 36, function () {
+    app.makeButton(root.node, 'CẤU HÌNH TÀU · TĂNG TỐC x' + normalizeSpeedTimes(this.repairConfig.speedTimes), 0, ph / 2 - 300, innerW, 64, function () {
       self.shipPage = 0;
       self.configView = 'shipList';
       self.refreshConfig();
+    }, { fontSize: 23, radius: 16, variant: 'secondary' });
+
+    app.makeLabel(root.node, 'Cấu hình tàu: sửa thường bằng xăng, tùy chọn Ruby rút ngắn, mỗi tàu riêng.', 18, soft, 0, ph / 2 - 368, innerW, 48, {
+      wrap: true, lineHeight: 23
     });
-    if (shipConfig && shipConfig.label) shipConfig.label.fontSize = 14;
 
-    app.makeLabel(root.node, 'CẤU HÌNH TÀU: sửa thường bằng xăng, tùy chọn Ruby rút ngắn, mỗi tàu riêng', 11, new this.engine.Color(150, 185, 225, 255), 0, 146, 330, 24);
-
-    app.makeLabel(root.node, 'DANH SÁCH TẤN CÔNG', 16, new this.engine.Color(150, 185, 225, 255), 0, 112, 320, 24);
+    app.makeLabel(root.node, 'DANH SÁCH TẤN CÔNG', 20, cyan, 0, ph / 2 - 418, innerW, 36, { lineHeight: 26 });
     if (!attackTargets.length) {
-      app.makeLabel(root.node, api ? 'Chưa có đảo đã tuyên chiến' : 'Đang tải...', 15, new this.engine.Color(150, 185, 225, 255), 0, 78, 320, 24);
+      app.makeLabel(root.node, api ? 'Chưa có đảo đã tuyên chiến' : 'Đang tải...', 20, soft, 0, ph / 2 - 482, innerW, 44, {
+        lineHeight: 26
+      });
     } else {
       for (var i = 0; i < attackTargets.length && i < 3; i++) {
         (function (city) {
           var cityId = num(city.cityId, 0);
-          self.addRow(root.node, self.rowLabel(city, self.attackCityId === cityId, true), 78 - i * 34, function () {
+          self.addRow(root.node, self.rowLabel(city, self.attackCityId === cityId, true), ph / 2 - 482 - i * 76, function () {
             self.selectAttackCity(cityId);
           });
         })(attackTargets[i]);
       }
     }
 
-    app.makeLabel(root.node, 'DANH SÁCH PHÒNG THỦ', 16, new this.engine.Color(150, 185, 225, 255), 0, -28, 320, 24);
+    app.makeLabel(root.node, 'DANH SÁCH PHÒNG THỦ', 20, cyan, 0, ph / 2 - 701, innerW, 36, { lineHeight: 26 });
     if (!defenseTargets.length) {
-      app.makeLabel(root.node, api ? 'Chưa có đảo bị clan khác tấn công' : 'Đang tải...', 15, new this.engine.Color(150, 185, 225, 255), 0, -62, 320, 24);
+      app.makeLabel(root.node, api ? 'Chưa có đảo bị clan khác tấn công' : 'Đang tải...', 20, soft, 0, ph / 2 - 763, innerW, 44, {
+        lineHeight: 26
+      });
     } else {
       var pages = Math.max(1, Math.ceil(defenseTargets.length / CONFIG_PAGE_SIZE));
       if (this.defensePage >= pages) this.defensePage = pages - 1;
@@ -1514,29 +1533,31 @@ System.register([], function (_export, _context) {
       for (var j = 0; j < visible.length; j++) {
         (function (city) {
           var cityId = num(city.cityId, 0);
-          self.addRow(root.node, self.rowLabel(city, self.defenseCityId === cityId, false), -62 - j * 34, function () {
+          self.addRow(root.node, self.rowLabel(city, self.defenseCityId === cityId, false), ph / 2 - 763 - j * 76, function () {
             self.selectDefenseCity(cityId);
           });
         })(visible[j]);
       }
       if (pages > 1) {
-        var prev = app.makeButton(root.node, '‹', -110, -200, 56, 30, function () {
+        app.makeButton(root.node, '‹', -130, -ph / 2 + 170, 64, 56, function () {
           self.defensePage = Math.max(0, self.defensePage - 1);
           self.refreshConfig();
-        });
-        var next = app.makeButton(root.node, '›', 110, -200, 56, 30, function () {
+        }, { fontSize: 32, radius: 16, variant: 'secondary' });
+        app.makeButton(root.node, '›', 130, -ph / 2 + 170, 64, 56, function () {
           self.defensePage = Math.min(pages - 1, self.defensePage + 1);
           self.refreshConfig();
-        });
-        if (prev && prev.label) prev.label.fontSize = 20;
-        if (next && next.label) next.label.fontSize = 20;
-        app.makeLabel(root.node, (this.defensePage + 1) + '/' + pages, 14, new this.engine.Color(150, 185, 225, 255), 0, -200, 120, 24);
+        }, { fontSize: 32, radius: 16, variant: 'secondary' });
+        app.makeLabel(root.node, (this.defensePage + 1) + '/' + pages, 22, soft, 0, -ph / 2 + 170, 160, 40, { lineHeight: 28 });
       }
     }
 
-    app.makeLabel(root.node, 'Chỉ hiện đảo đã tuyên chiến/đang bị tấn công. Mọi tàu đủ điều kiện đi theo mục tiêu chung.', 11, new this.engine.Color(150, 185, 225, 255), 0, -240, 330, 34);
+    app.makeLabel(root.node, 'Chỉ hiện đảo đã tuyên chiến/đang bị tấn công. Mọi tàu đủ điều kiện đi theo mục tiêu chung.', 18, soft, 0, -ph / 2 + 102, innerW, 50, {
+      wrap: true, lineHeight: 23
+    });
     if (this.pauseReason) {
-      app.makeLabel(root.node, 'Trạng thái: ' + this.pauseReason, 13, new this.engine.Color(150, 185, 225, 255), 0, -274, 330, 24);
+      app.makeLabel(root.node, 'Trạng thái: ' + this.pauseReason, 19, soft, 0, -ph / 2 + 44, innerW, 46, {
+        wrap: true, lineHeight: 24
+      });
     }
   };
 
@@ -1573,18 +1594,20 @@ System.register([], function (_export, _context) {
     var app = this.app;
     if (!app || !root) return;
     var self = this;
-    var color = new this.engine.Color(120, 220, 255, 255);
-    var softColor = new this.engine.Color(150, 185, 225, 255);
-    app.makeLabel(root.node, 'CẤU HÌNH TÀU', 22, color, 0, 280, 320, 34);
-    var close = app.makeButton(root.node, 'X', 150, 310, 44, 44, function () {
+    var Color = this.engine.Color;
+    var cyan = new Color(120, 225, 255, 255);
+    var soft = new Color(175, 200, 232, 255);
+    var pw = uiWidth(app);
+    var ph = uiHeight(app);
+    var innerW = pw - 40;
+    app.makeLabel(root.node, 'CẤU HÌNH TÀU', 32, cyan, -20, ph / 2 - 64, pw - 180, 52, { lineHeight: 38 });
+    app.makeButton(root.node, 'X', pw / 2 - 48, ph / 2 - 48, 64, 64, function () {
       self.closeConfig();
-    });
-    if (close && close.label) close.label.fontSize = 20;
-    var back = app.makeButton(root.node, '‹ QUAY LẠI', -95, 239, 150, 36, function () {
+    }, { variant: 'close', fontSize: 30, radius: 18 });
+    app.makeButton(root.node, '‹ QUAY LẠI', -205, ph / 2 - 134, 210, 56, function () {
       self.configView = 'targets';
       self.refreshConfig();
-    });
-    if (back && back.label) back.label.fontSize = 14;
+    }, { fontSize: 20, radius: 16, variant: 'secondary' });
 
     var ships = this.repairShips(api);
     var pages = Math.max(1, Math.ceil(ships.length / SHIP_PAGE_SIZE));
@@ -1594,42 +1617,41 @@ System.register([], function (_export, _context) {
     var visible = ships.slice(start, start + SHIP_PAGE_SIZE);
     for (var i = 0; i < visible.length; i++) {
       (function (ship, row) {
-        var y = 198 - row * 82;
-        var btn = app.makeButton(root.node, shipLabel(ship.buildingId) + ' · LỰC CHIẾN ' + powerText(ship.power), 0, y, 300, 38, function () {
+        var y = ph / 2 - 212 - row * 125;
+        app.makeButton(root.node, shipLabel(ship.buildingId) + ' · LỰC CHIẾN ' + powerText(ship.power), 0, y, innerW, 72, function () {
           self.selectedShipId = ship.buildingId;
           self.configView = 'ship';
           self.refreshConfig();
+        }, { fontSize: 24, lineHeight: 29, radius: 16, wrap: true, variant: 'secondary' });
+        app.makeLabel(root.node, self.shipSummaryText(ship), 18, soft, 0, y - 57, innerW - 20, 32, {
+          wrap: true, lineHeight: 22
         });
-        if (btn && btn.label) btn.label.fontSize = 15;
-        app.makeLabel(root.node, self.shipSummaryText(ship), 11, softColor, 0, y - 23, 330, 20);
       })(visible[i], i);
     }
     if (pages > 1) {
-      var prev = app.makeButton(root.node, '‹', -110, -44, 56, 30, function () {
+      app.makeButton(root.node, '‹', -130, -30, 64, 58, function () {
         self.shipPage = Math.max(0, self.shipPage - 1);
         self.refreshConfig();
-      });
-      var next = app.makeButton(root.node, '›', 110, -44, 56, 30, function () {
+      }, { fontSize: 32, radius: 16, variant: 'secondary' });
+      app.makeButton(root.node, '›', 130, -30, 64, 58, function () {
         self.shipPage = Math.min(pages - 1, self.shipPage + 1);
         self.refreshConfig();
-      });
-      if (prev && prev.label) prev.label.fontSize = 20;
-      if (next && next.label) next.label.fontSize = 20;
-      app.makeLabel(root.node, 'Trang ' + (this.shipPage + 1) + '/' + pages, 13, softColor, 0, -44, 130, 24);
+      }, { fontSize: 32, radius: 16, variant: 'secondary' });
+      app.makeLabel(root.node, 'Trang ' + (this.shipPage + 1) + '/' + pages, 22, soft, 0, -30, 180, 40, { lineHeight: 28 });
     }
 
-    var speed = app.makeButton(root.node, 'TĂNG TỐC DI CHUYỂN: ' + (this.useSpeedRuby ? 'BẬT' : 'TẮT') + ' · x' + normalizeSpeedTimes(this.repairConfig.speedTimes), -55, -84, 200, 34, function () {
+    var speedW = innerW - 128 - 24;
+    var sideX = speedW / 2 + 12 + 32;
+    var speedY = -ph / 2 + 460;
+    app.makeButton(root.node, 'TĂNG TỐC DI CHUYỂN: ' + (this.useSpeedRuby ? 'BẬT' : 'TẮT') + ' · x' + normalizeSpeedTimes(this.repairConfig.speedTimes), 0, speedY, speedW, 64, function () {
       self.toggleSpeedRuby();
-    });
-    if (speed && speed.label) speed.label.fontSize = 10;
-    var minus = app.makeButton(root.node, '-', 80, -84, 34, 34, function () {
+    }, { fontSize: 21, lineHeight: 25, radius: 16, variant: this.useSpeedRuby ? 'on' : 'default' });
+    app.makeButton(root.node, '-', -sideX, speedY, 64, 64, function () {
       self.changeSpeedTimes(-1);
-    });
-    var plus = app.makeButton(root.node, '+', 125, -84, 34, 34, function () {
+    }, { fontSize: 32, radius: 16, variant: 'secondary' });
+    app.makeButton(root.node, '+', sideX, speedY, 64, 64, function () {
       self.changeSpeedTimes(1);
-    });
-    if (minus && minus.label) minus.label.fontSize = 18;
-    if (plus && plus.label) plus.label.fontSize = 18;
+    }, { fontSize: 32, radius: 16, variant: 'secondary' });
 
     var ruby = rubyNum(api);
     var dura = NaN;
@@ -1638,13 +1660,19 @@ System.register([], function (_export, _context) {
         return api.bs.model.allItems.getItemNum(api.constants.DURABY_ITEM);
       }, NaN), NaN);
     }
-    app.makeLabel(root.node, 'Ruby: ' + (isFinite(ruby) ? ruby : '?') + ' · Xăng sửa: ' + (isFinite(dura) ? dura : '?'), 14, softColor, 0, -126, 330, 24);
-    app.makeLabel(root.node, 'Chọn một tàu để cấu hình sửa thường và tăng tốc riêng.', 10, softColor, 0, -156, 330, 22);
-    app.makeLabel(root.node, 'Sửa thường chỉ dùng xăng, không dùng Ruby.', 10, softColor, 0, -180, 330, 22);
-    app.makeLabel(root.node, 'Tăng tốc di chuyển dùng Ruby; quyền từng tàu lưu theo tài khoản.', 10, softColor, 0, -204, 330, 22);
-    app.makeLabel(root.node, 'Công tắc tăng tốc tổng chỉ có hiệu lực trong phiên.', 10, softColor, 0, -228, 330, 22);
+    app.makeLabel(root.node, 'Ruby: ' + (isFinite(ruby) ? ruby : '?') + ' · Xăng sửa: ' + (isFinite(dura) ? dura : '?'), 20, soft, 0, -ph / 2 + 382, innerW, 36, {
+      lineHeight: 26
+    });
+    app.makeLabel(root.node, 'Chọn tàu để cấu hình sửa thường và tăng tốc riêng. Sửa thường chỉ dùng xăng; tăng tốc di chuyển dùng Ruby.', 18, soft, 0, -ph / 2 + 320, innerW, 52, {
+      wrap: true, lineHeight: 23
+    });
+    app.makeLabel(root.node, 'Quyền tăng tốc lưu theo tài khoản; công tắc tăng tốc tổng chỉ có hiệu lực trong phiên.', 18, soft, 0, -ph / 2 + 256, innerW, 52, {
+      wrap: true, lineHeight: 23
+    });
     if (this.pauseReason) {
-      app.makeLabel(root.node, 'Trạng thái: ' + this.pauseReason, 13, softColor, 0, -258, 330, 24);
+      app.makeLabel(root.node, 'Trạng thái: ' + this.pauseReason, 19, soft, 0, -ph / 2 + 204, innerW, 46, {
+        wrap: true, lineHeight: 24
+      });
     }
   };
 
@@ -1652,8 +1680,12 @@ System.register([], function (_export, _context) {
     var app = this.app;
     if (!app || !root) return;
     var self = this;
-    var color = new this.engine.Color(120, 220, 255, 255);
-    var softColor = new this.engine.Color(150, 185, 225, 255);
+    var Color = this.engine.Color;
+    var cyan = new Color(120, 225, 255, 255);
+    var soft = new Color(175, 200, 232, 255);
+    var pw = uiWidth(app);
+    var ph = uiHeight(app);
+    var innerW = pw - 40;
     var ships = this.repairShips(api);
     var ship = null;
     for (var i = 0; i < ships.length; i++) {
@@ -1668,47 +1700,51 @@ System.register([], function (_export, _context) {
       return;
     }
     var entry = this.shipRepair(ship.buildingId);
-    app.makeLabel(root.node, shipLabel(ship.buildingId), 22, color, 0, 280, 320, 34);
-    var close = app.makeButton(root.node, 'X', 150, 310, 44, 44, function () {
+    app.makeLabel(root.node, shipLabel(ship.buildingId), 32, cyan, -20, ph / 2 - 64, pw - 180, 52, { lineHeight: 38 });
+    app.makeButton(root.node, 'X', pw / 2 - 48, ph / 2 - 48, 64, 64, function () {
       self.closeConfig();
-    });
-    if (close && close.label) close.label.fontSize = 20;
-    app.makeLabel(root.node, 'LỰC CHIẾN ' + powerText(ship.power), 16, color, 0, 246, 320, 26);
-    var back = app.makeButton(root.node, '‹ DANH SÁCH', -95, 212, 150, 36, function () {
+    }, { variant: 'close', fontSize: 30, radius: 18 });
+    app.makeButton(root.node, '‹ DANH SÁCH', -205, ph / 2 - 134, 210, 56, function () {
       self.configView = 'shipList';
       self.refreshConfig();
+    }, { fontSize: 20, radius: 16, variant: 'secondary' });
+    app.makeLabel(root.node, 'LỰC CHIẾN ' + powerText(ship.power), 22, cyan, 0, ph / 2 - 198, innerW, 36, {
+      lineHeight: 28
     });
-    if (back && back.label) back.label.fontSize = 14;
 
     var repairRemain = this.repairRemainText(api, ship.fleet);
     var maxDura = num(ship.fleet && ship.fleet.maxDura, 0);
     var durability = num(ship.fleet && ship.fleet.durability, 0);
     var damaged = maxDura > 0 && durability < maxDura;
     var stateText = repairRemain ? 'ĐANG SỬA THƯỜNG ' + repairRemain : this.shipStateText(ship.fleet, api);
-    app.makeLabel(root.node, this.shipDuraText(ship) + ' · TRẠNG THÁI: ' + stateText, 13, softColor, 0, 168, 330, 24);
-    var manualLabel = repairRemain ? 'ĐANG SỬA THƯỜNG ' + repairRemain : (damaged ? 'SỬA THƯỜNG NGAY (XĂNG)' : 'SỬA THƯỜNG (XĂNG): TÀU ĐẦY');
-    var manual = app.makeButton(root.node, manualLabel, 0, 122, 300, 42, function () {
-      self.manualRepair(ship.buildingId);
+    app.makeLabel(root.node, this.shipDuraText(ship) + ' · TRẠNG THÁI: ' + stateText, 20, soft, 0, ph / 2 - 256, innerW, 58, {
+      wrap: true, lineHeight: 25
     });
-    if (manual && manual.label) manual.label.fontSize = 15;
-    var repair = app.makeButton(root.node, 'TỰ ĐỘNG SỬA (XĂNG): ' + (entry.repair ? 'BẬT' : 'TẮT'), 0, 74, 300, 42, function () {
-      self.cycleShipRepair(ship.buildingId);
-    });
-    if (repair && repair.label) repair.label.fontSize = 15;
-    var repairRuby = app.makeButton(root.node, 'TĂNG TỐC SỬA (RUBY): ' + (entry.repairRuby ? 'BẬT' : 'TẮT'), 0, 26, 300, 42, function () {
-      self.cycleShipRepairRuby(ship.buildingId);
-    });
-    if (repairRuby && repairRuby.label) repairRuby.label.fontSize = 14;
-    var speed = app.makeButton(root.node, 'TĂNG TỐC DI CHUYỂN (RUBY): ' + (entry.speedRuby ? 'BẬT' : 'TẮT'), 0, -22, 300, 42, function () {
-      self.cycleShipSpeed(ship.buildingId);
-    });
-    if (speed && speed.label) speed.label.fontSize = 14;
 
-    app.makeLabel(root.node, 'SỬA THƯỜNG: chạy theo thời gian, chỉ dùng xăng.', 11, softColor, 0, -64, 330, 22);
-    app.makeLabel(root.node, 'TĂNG TỐC SỬA: sửa thường trước, sau đó dùng Ruby rút ngắn.', 11, softColor, 0, -90, 330, 22);
-    app.makeLabel(root.node, 'TỰ ĐỘNG SỬA: tự bấm sửa thường khi tàu hỏng.', 11, softColor, 0, -116, 330, 22);
-    app.makeLabel(root.node, 'TĂNG TỐC DI CHUYỂN: dùng Ruby khi tàu đang di chuyển.', 11, softColor, 0, -142, 330, 22);
-    app.makeLabel(root.node, 'Tắt các mục không loại tàu khỏi mục tiêu đánh/thủ.', 11, softColor, 0, -168, 330, 22);
+    var actionY = ph / 2 - 338;
+    var manualLabel = repairRemain ? 'ĐANG SỬA THƯỜNG ' + repairRemain : (damaged ? 'SỬA THƯỜNG NGAY (XĂNG)' : 'SỬA THƯỜNG (XĂNG): TÀU ĐẦY');
+    app.makeButton(root.node, manualLabel, 0, actionY, innerW, 66, function () {
+      self.manualRepair(ship.buildingId);
+    }, { fontSize: 22, lineHeight: 26, radius: 16, wrap: true, variant: 'secondary' });
+    app.makeButton(root.node, 'TỰ ĐỘNG SỬA (XĂNG): ' + (entry.repair ? 'BẬT' : 'TẮT'), 0, actionY - 78, innerW, 66, function () {
+      self.cycleShipRepair(ship.buildingId);
+    }, { fontSize: 22, lineHeight: 26, radius: 16, variant: entry.repair ? 'on' : 'default' });
+    app.makeButton(root.node, 'TĂNG TỐC SỬA (RUBY): ' + (entry.repairRuby ? 'BẬT' : 'TẮT'), 0, actionY - 156, innerW, 66, function () {
+      self.cycleShipRepairRuby(ship.buildingId);
+    }, { fontSize: 22, lineHeight: 26, radius: 16, variant: entry.repairRuby ? 'on' : 'default' });
+    app.makeButton(root.node, 'TĂNG TỐC DI CHUYỂN (RUBY): ' + (entry.speedRuby ? 'BẬT' : 'TẮT'), 0, actionY - 234, innerW, 66, function () {
+      self.cycleShipSpeed(ship.buildingId);
+    }, { fontSize: 22, lineHeight: 26, radius: 16, variant: entry.speedRuby ? 'on' : 'default' });
+
+    app.makeLabel(root.node, 'SỬA THƯỜNG tự chạy theo thời gian, chỉ dùng xăng. TỰ ĐỘNG SỬA tự bấm sửa thường khi tàu hỏng.', 18, soft, 0, -ph / 2 + 512, innerW, 54, {
+      wrap: true, lineHeight: 24
+    });
+    app.makeLabel(root.node, 'TĂNG TỐC SỬA: sửa thường xong mới dùng Ruby rút ngắn. TĂNG TỐC DI CHUYỂN: dùng Ruby khi tàu đang đi.', 18, soft, 0, -ph / 2 + 446, innerW, 54, {
+      wrap: true, lineHeight: 24
+    });
+    app.makeLabel(root.node, 'Tắt các mục không loại tàu khỏi mục tiêu đánh/thủ.', 18, soft, 0, -ph / 2 + 390, innerW, 36, {
+      lineHeight: 24
+    });
 
     var ruby = rubyNum(api);
     var dura = NaN;
@@ -1717,10 +1753,16 @@ System.register([], function (_export, _context) {
         return api.bs.model.allItems.getItemNum(api.constants.DURABY_ITEM);
       }, NaN), NaN);
     }
-    app.makeLabel(root.node, 'Ruby: ' + (isFinite(ruby) ? ruby : '?') + ' · Xăng sửa: ' + (isFinite(dura) ? dura : '?'), 14, softColor, 0, -202, 330, 24);
-    app.makeLabel(root.node, 'Cấu hình được lưu theo tài khoản.', 10, softColor, 0, -230, 330, 22);
+    app.makeLabel(root.node, 'Ruby: ' + (isFinite(ruby) ? ruby : '?') + ' · Xăng sửa: ' + (isFinite(dura) ? dura : '?'), 20, soft, 0, -ph / 2 + 332, innerW, 36, {
+      lineHeight: 26
+    });
+    app.makeLabel(root.node, 'Cấu hình được lưu theo tài khoản.', 18, soft, 0, -ph / 2 + 290, innerW, 30, {
+      lineHeight: 24
+    });
     if (this.pauseReason) {
-      app.makeLabel(root.node, 'Trạng thái: ' + this.pauseReason, 13, softColor, 0, -262, 330, 24);
+      app.makeLabel(root.node, 'Trạng thái: ' + this.pauseReason, 19, soft, 0, -ph / 2 + 240, innerW, 46, {
+        wrap: true, lineHeight: 24
+      });
     }
   };
 

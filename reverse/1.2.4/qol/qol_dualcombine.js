@@ -17,6 +17,10 @@ System.register([], function (_export, _context) {
     'chunks:///_virtual/UIManager.ts',
     'chunks:///_virtual/UIDefines.ts'
   ];
+  var OFFICIAL_PATCH_DELAY_MS = 20000;
+  var OFFICIAL_PATCH_RETRY_MS = 5000;
+  var OFFICIAL_AUTO_KEY = 'QOL_DC_OFFICIAL_AUTO_V1';
+  var OFFICIAL_FINISH_GATE = 20;
 
   function log(msg) {
     console.log('[QOL-DC] ' + msg);
@@ -241,15 +245,126 @@ System.register([], function (_export, _context) {
     return { piece: piece, weight: weight };
   }
 
-  function candidateScore(candidate, demand, counts, weight) {
+  function isProducerPiece(cfg, outputs) {
+    return !!((cfg && cfg.type === '\u751f\u4ea7\u5668') || (outputs && outputs.length > 0));
+  }
+
+  function outputsFor(pieceId, producible) {
+    var out = [];
+    if (!pieceId || typeof producible !== 'function') return out;
+    var entries = safe(function () { return producible(pieceId); }, []);
+    if (!entries || !entries.length) return out;
+    for (var i = 0; i < entries.length; i++) {
+      var info = outputInfo(entries[i]);
+      if (!info) continue;
+      var id = idOfPiece(info.piece);
+      if (!id) continue;
+      out.push({ id: id, weight: info.weight, piece: info.piece });
+    }
+    return out;
+  }
+
+  function buildGraph(seedIds, getPiece, producible, maxNodes) {
+    var graph = { nodes: Object.create(null), order: [] };
+    var queue = [];
+    var limit = maxNodes || 512;
+    function add(id) {
+      var key = id === undefined || id === null ? '' : String(id);
+      if (!key || graph.nodes[key]) return null;
+      if (graph.order.length >= limit) return null;
+      var rec = { id: key, cfg: null, nextId: '', outputs: [], producer: false };
+      graph.nodes[key] = rec;
+      graph.order.push(key);
+      queue.push(rec);
+      return rec;
+    }
+    for (var i = 0; i < (seedIds || []).length; i++) add(seedIds[i]);
+    var qi = 0;
+    while (qi < queue.length) {
+      var rec = queue[qi++];
+      var cfg = safe(function () { return getPiece(rec.id); }, null);
+      rec.cfg = cfg;
+      var outs = outputsFor(rec.id, producible);
+      rec.outputs = outs;
+      rec.producer = isProducerPiece(cfg, outs);
+      if (!rec.producer && cfg && cfg.nextId !== undefined && cfg.nextId !== null && cfg.nextId !== '') {
+        rec.nextId = String(cfg.nextId);
+        add(rec.nextId);
+      }
+      for (var j = 0; j < outs.length; j++) add(outs[j].id);
+    }
+    return graph;
+  }
+
+  function findRouteFrom(graph, startId, need, maxDepth) {
+    var start = startId === undefined || startId === null ? '' : String(startId);
+    var targetNeed = need || {};
+    if (!start || !graph || !graph.nodes[start]) return null;
+    var limit = maxDepth || 20;
+    if ((targetNeed[start] || 0) > 0) return { targetId: start, depth: 0, path: [start], via: 'start' };
+    var visited = Object.create(null);
+    visited[start] = true;
+    var queue = [{ id: start, depth: 0, path: [start] }];
+    var qi = 0;
+    while (qi < queue.length) {
+      var cur = queue[qi++];
+      if (cur.depth >= limit) continue;
+      var rec = graph.nodes[cur.id];
+      if (!rec) continue;
+      var edges = [];
+      if (rec.nextId) edges.push({ to: rec.nextId, via: 'merge' });
+      for (var i = 0; i < rec.outputs.length; i++) edges.push({ to: rec.outputs[i].id, via: 'produce' });
+      for (var j = 0; j < edges.length; j++) {
+        var to = edges[j].to;
+        if (!to || visited[to] || !graph.nodes[to]) continue;
+        visited[to] = true;
+        var depth = cur.depth + 1;
+        var path = cur.path.concat(to);
+        if ((targetNeed[to] || 0) > 0) return { targetId: to, depth: depth, path: path, via: edges[j].via };
+        queue.push({ id: to, depth: depth, path: path });
+      }
+    }
+    return null;
+  }
+
+  function graphSeeds(cells, demand) {
+    var seeds = [];
+    var seen = Object.create(null);
+    function add(id) {
+      var key = id === undefined || id === null ? '' : String(id);
+      if (!key || seen[key]) return;
+      seen[key] = true;
+      seeds.push(key);
+    }
+    for (var i = 0; i < (cells || []).length; i++) add(idOfCell(cells[i]));
+    for (var id in demand) {
+      if (Object.prototype.hasOwnProperty.call(demand, id)) add(id);
+    }
+    return seeds;
+  }
+
+  function buildNeed(demand, counts) {
+    var need = Object.create(null);
+    var hasNeed = false;
+    for (var id in demand) {
+      if (!Object.prototype.hasOwnProperty.call(demand, id)) continue;
+      var short = (demand[id] || 0) - (counts[id] || 0);
+      if (short > 0) {
+        need[id] = short;
+        hasNeed = true;
+      }
+    }
+    return hasNeed ? need : null;
+  }
+
+  function candidateScore(candidate, demand, need, counts, weight) {
     var score = candidate.halfLocked ? 200000 : 100000;
     var next = candidate.nextId;
     if (candidate.targetId) {
-      if ((demand[next] || 0) > (counts[next] || 0)) {
-        score += 30000 + (weight[next] || 0);
-      } else {
-        score += 10000 + (weight[candidate.targetId] || 0);
-      }
+      var depth = Math.max(0, Number(candidate.routeDepth) || 0);
+      var routeBonus = Math.max(5000, 30000 - depth * 1500);
+      if ((need[next] || 0) > 0) routeBonus += 5000;
+      score += routeBonus + (weight[candidate.targetId] || 0) + (weight[next] || 0) * 0.1;
     } else if (candidate.cleanup) {
       score += Math.min(2000, (counts[candidate.pieceId] || 0) * 50);
     }
@@ -258,14 +373,25 @@ System.register([], function (_export, _context) {
     return score;
   }
 
-  function findMerge(cells, orders, getPiece, nowSec) {
+  function findMerge(cells, orders, getPiece, nowSec, producible) {
     var list = activeOrders(orders, nowSec);
     var counts = unlockedCounts(cells);
     var demand = buildDemand(list);
     var weight = buildWeight(list);
+    var need = buildNeed(demand, counts);
     var emptyCount = countEmptyUnlockedCells(cells);
     var allowCleanup = true;
     var allowBreak = emptyCount === 0;
+    var graph = buildGraph(graphSeeds(cells, demand), getPiece, producible, 512);
+    var emptyNeed = Object.create(null);
+    var routeCache = Object.create(null);
+    function routeFor(startId) {
+      if (!need) return null;
+      if (!Object.prototype.hasOwnProperty.call(routeCache, startId)) {
+        routeCache[startId] = findRouteFrom(graph, startId, need, 24);
+      }
+      return routeCache[startId];
+    }
     var safeHalf = [];
     var safeNormal = [];
     var cleanNormal = [];
@@ -277,9 +403,10 @@ System.register([], function (_export, _context) {
       if (cellState(from) !== CELL_UNLOCKED) continue;
       var fromId = idOfCell(from);
       if (!fromId) continue;
-      var cfg = getPiece(fromId);
-      if (!cfg || cfg.nextId === undefined || cfg.nextId === null || cfg.nextId === '') continue;
-      var nextId = String(cfg.nextId);
+      var rec = graph.nodes[fromId];
+      var cfg = rec ? rec.cfg : null;
+      if (!cfg || rec.producer || !rec.nextId) continue;
+      var nextId = rec.nextId;
 
       for (var j = 0; j < cells.length; j++) {
         if (i === j) continue;
@@ -292,7 +419,8 @@ System.register([], function (_export, _context) {
         var afterCount = (counts[fromId] || 0) - (half ? 1 : 2);
         var required = demand[fromId] || 0;
         var safe = afterCount >= required;
-        var targetId = leadsToDemand(nextId, getPiece, demand);
+        var route = routeFor(nextId);
+        var targetId = route ? route.targetId : '';
         var target = half ? '' : targetId;
         var cleanup = !half && !targetId && safe;
         if (!half && !target && !allowCleanup) continue;
@@ -305,13 +433,14 @@ System.register([], function (_export, _context) {
           pieceId: fromId,
           nextId: nextId,
           targetId: targetId,
+          routeDepth: route ? route.depth : 0,
           halfLocked: half,
           safe: safe,
           cleanup: cleanup,
           afterCount: afterCount,
           required: required
         };
-        candidate.score = candidateScore(candidate, demand, counts, weight);
+        candidate.score = candidateScore(candidate, demand, need || emptyNeed, counts, weight);
 
         if (safe) {
           if (half) safeHalf.push(candidate);
@@ -345,17 +474,9 @@ System.register([], function (_export, _context) {
     var counts = unlockedCounts(cells);
     var demand = buildDemand(list);
     var weight = buildWeight(list);
-    var need = Object.create(null);
-    var hasNeed = false;
-    for (var id in demand) {
-      if (!Object.prototype.hasOwnProperty.call(demand, id)) continue;
-      var short = (demand[id] || 0) - (counts[id] || 0);
-      if (short > 0) {
-        need[id] = short;
-        hasNeed = true;
-      }
-    }
-    if (!hasNeed) return null;
+    var need = buildNeed(demand, counts);
+    if (!need) return null;
+    var graph = buildGraph(graphSeeds(cells, demand), getPiece, producible, 512);
 
     var best = null;
     for (var i = 0; i < cells.length; i++) {
@@ -375,17 +496,17 @@ System.register([], function (_export, _context) {
         if (!info) continue;
         var got = idOfPiece(info.piece);
         if (!got) continue;
-        var path = demandPath(got, getPiece, need, 16);
+        var path = findRouteFrom(graph, got, need, 24);
         if (!path) continue;
         var chance = Math.min(1, info.weight / 100);
         var depthFactor = Math.pow(0.5, path.depth);
-        var shortage = need[path.id] || 1;
+        var shortage = need[path.targetId] || 1;
         var shortageFactor = 1 + Math.min(1, shortage * 0.1);
-        var priorityFactor = 1 + (weight[path.id] || 0) / 10000;
+        var priorityFactor = 1 + (weight[path.targetId] || 0) / 10000;
         var score = Math.round(chance * depthFactor * shortageFactor * priorityFactor * 1000000);
         if (score > bestScore || (score === bestScore && path.depth < targetDepth)) {
           bestScore = score;
-          targetId = path.id;
+          targetId = path.targetId;
           targetDepth = path.depth;
         }
       }
@@ -406,22 +527,16 @@ System.register([], function (_export, _context) {
     return best;
   }
 
-  function shouldStopForNoStamina(cells, orders, producible, canProduce, nowSec) {
+  function shouldStopForNoStamina(cells, orders, producible, canProduce, nowSec, getPiece) {
     var list = activeOrders(orders, nowSec);
     if (!list.length) return false;
     var counts = unlockedCounts(cells);
     var demand = buildDemand(list);
-    var hasNeed = false;
-    for (var id in demand) {
-      if (!Object.prototype.hasOwnProperty.call(demand, id)) continue;
-      if ((demand[id] || 0) > (counts[id] || 0)) {
-        hasNeed = true;
-        break;
-      }
-    }
-    if (!hasNeed) return false;
+    var need = buildNeed(demand, counts);
+    if (!need) return false;
+    var graph = buildGraph(graphSeeds(cells, demand), getPiece, producible, 512);
 
-    var sawProducer = false;
+    var sawRelevantProducer = false;
     for (var i = 0; i < cells.length; i++) {
       var cell = cells[i];
       if (cellState(cell) !== CELL_UNLOCKED) continue;
@@ -429,10 +544,22 @@ System.register([], function (_export, _context) {
       if (!producerId) continue;
       var entries = producible(producerId) || [];
       if (!entries.length) continue;
-      sawProducer = true;
-      if (canProduce(producerId)) return false;
+      var relevant = false;
+      for (var p = 0; p < entries.length; p++) {
+        var info = outputInfo(entries[p]);
+        if (!info) continue;
+        var got = idOfPiece(info.piece);
+        if (!got) continue;
+        if (findRouteFrom(graph, got, need, 24)) {
+          relevant = true;
+          break;
+        }
+      }
+      if (!relevant) continue;
+      sawRelevantProducer = true;
+      if (typeof canProduce !== 'function' || canProduce(producerId)) return false;
     }
-    return sawProducer;
+    return sawRelevantProducer;
   }
 
   var apiPromise = null;
@@ -492,6 +619,73 @@ System.register([], function (_export, _context) {
     } catch (e) {
     }
     return null;
+  }
+
+  var officialPatchStarted = false;
+
+  function patchOfficialAutoGate(mods) {
+    var viewMod = mods[0];
+    var modelMod = mods[1];
+    var bsMod = mods[2];
+    var viewProto = viewMod && viewMod.DualCombineView && viewMod.DualCombineView.prototype;
+    var modelProto = modelMod && modelMod.DualCombineModel && modelMod.DualCombineModel.prototype;
+    var bs = bsMod && bsMod.BSEntry;
+    if (!viewProto || !modelProto || !bs) throw new Error('missing official dual combine modules');
+    var storage = bs.storage;
+    if (!viewProto.__qolOfficialGateUnlocked) {
+      viewProto.__qolOfficialGateUnlocked = true;
+      viewProto._refreshSettingPanel = function () {
+        try {
+          if (this._ctl_setting) this._ctl_setting.selectedIndex = 0;
+        } catch (e) {
+        }
+      };
+    }
+    if (!modelProto.__qolOfficialGateUnlocked) {
+      modelProto.__qolOfficialGateUnlocked = true;
+      modelProto._loadAutoSetting = function () {
+        if ((Number(this.finishOrderCount) || 0) < OFFICIAL_FINISH_GATE) {
+          this.autoCombine = false;
+          this.autoSubmit = false;
+          return;
+        }
+        var raw = '';
+        try {
+          raw = storage && storage.getPrivateCookie ? storage.getPrivateCookie(OFFICIAL_AUTO_KEY) : '';
+        } catch (e) {
+        }
+        if (typeof raw !== 'string') raw = '';
+        this.autoCombine = raw.charAt(0) === '1';
+        this.autoSubmit = raw.charAt(1) === '1';
+      };
+      modelProto._saveAutoSetting = function () {
+        var raw = (this.autoCombine ? '1' : '0') + (this.autoSubmit ? '1' : '0');
+        try {
+          if (storage && storage.setPrivateCookie) storage.setPrivateCookie(OFFICIAL_AUTO_KEY, raw);
+        } catch (e) {
+          log('official auto save error ' + e);
+        }
+      };
+    }
+  }
+
+  function startOfficialGatePatch() {
+    if (officialPatchStarted) return;
+    officialPatchStarted = true;
+    function tryPatch() {
+      Promise.all([
+        System.import('chunks:///_virtual/DualCombineView.ts'),
+        System.import('chunks:///_virtual/DualCombineModel.ts'),
+        System.import('chunks:///_virtual/BSEntry.ts')
+      ]).then(function (mods) {
+        patchOfficialAutoGate(mods);
+        log('official auto gate unlocked');
+      }).catch(function (e) {
+        log('official auto gate retry ' + e);
+        setTimeout(tryPatch, OFFICIAL_PATCH_RETRY_MS);
+      });
+    }
+    setTimeout(tryPatch, OFFICIAL_PATCH_DELAY_MS);
   }
 
   function restoreViewRequest(view) {
@@ -566,20 +760,21 @@ System.register([], function (_export, _context) {
       return;
     }
     var self = this;
-    var btn = app.makeButton(panel, this.menuLabel(), 0, -232, 330, 48, function () {
+    var y = typeof app.getMenuButtonY === 'function' ? app.getMenuButtonY('dualcombine') : -18;
+    var w = typeof app.getUiWidth === 'function' ? app.getUiWidth() - 40 : 620;
+    var btn = app.makeButton(panel, this.menuLabel(), 0, y, w, 88, function () {
       self.toggle();
-    });
-    if (btn && btn.label) {
-      btn.label.fontSize = 20;
-      btn.label.lineHeight = 24;
-    }
+    }, { fontSize: 24, lineHeight: 29, radius: 18, wrap: true, variant: this.enabled ? 'on' : 'default' });
     this.menuButton = btn;
   };
 
   DualCombineController.prototype.refreshMenuButton = function () {
     var btn = this.menuButton;
-    if (!btn || !btn.label || !btn.label.isValid) return;
-    btn.label.string = this.menuLabel();
+    if (!btn) return;
+    if (btn.label && btn.label.isValid) btn.label.string = this.menuLabel();
+    if (this.app && typeof this.app.setButtonVariant === 'function' && btn.node && btn.node.isValid) {
+      this.app.setButtonVariant(btn, this.enabled ? 'on' : 'default');
+    }
   };
 
   DualCombineController.prototype.setPauseReason = function (reason) {
@@ -696,6 +891,7 @@ System.register([], function (_export, _context) {
     if (view._isGuiding) pauseReason = 'GUIDE';
     else if (view._isReturning || view._isRequesting) pauseReason = 'WAIT';
     else if (view._dragPiece || view._pressPiece) pauseReason = 'TOUCH';
+    else if (view._autoCombineTimer || (view._btn_ms_switch && view._btn_ms_switch.selected) || (view._btn_up_switch && view._btn_up_switch.selected)) pauseReason = 'OFFICIAL';
     if (pauseReason) {
       this.setPauseReason(pauseReason);
       return;
@@ -713,21 +909,6 @@ System.register([], function (_export, _context) {
         return api.util.pieceCfg(id);
       }, null);
     };
-
-    var submit = findSubmitOrder(orders, cells, nowSec);
-    if (submit) {
-      var blocked = this.submitBlocks[submit.orderId] || 0;
-      if (blocked > now) return;
-      this.doSubmit(api, view, model, submit, now);
-      return;
-    }
-
-    var merge = findMerge(cells, orders, getPiece, nowSec);
-    if (merge) {
-      this.doMerge(api, view, merge, now);
-      return;
-    }
-
     var producible = function (id) {
       var entries = safe(function () {
         return api.util.produceLibEntries(id);
@@ -751,12 +932,26 @@ System.register([], function (_export, _context) {
       return false;
     };
 
+    var submit = findSubmitOrder(orders, cells, nowSec);
+    if (submit) {
+      var blocked = this.submitBlocks[submit.orderId] || 0;
+      if (blocked > now) return;
+      this.doSubmit(api, view, model, submit, now);
+      return;
+    }
+
+    var merge = findMerge(cells, orders, getPiece, nowSec, producible);
+    if (merge) {
+      this.doMerge(api, view, merge, now);
+      return;
+    }
+
     var producer = findProducer(cells, orders, getPiece, producible, canProduce, isCooling, nowSec);
     if (producer) {
       this.doProduce(api, view, producer, now);
       return;
     }
-    if (shouldStopForNoStamina(cells, orders, producible, canProduce, nowSec)) {
+    if (shouldStopForNoStamina(cells, orders, producible, canProduce, nowSec, getPiece)) {
       this.stopAuto('NO_STAMINA');
     }
   };
@@ -908,6 +1103,7 @@ System.register([], function (_export, _context) {
       var controller = new DualCombineController(app, engine);
       app.__qolDualCombine = controller;
       controller.start();
+      startOfficialGatePatch();
       hookMenu(app, controller);
       log('installed');
       return controller;
@@ -936,7 +1132,13 @@ System.register([], function (_export, _context) {
     findMerge: findMerge,
     findProducer: findProducer,
     shouldStopForNoStamina: shouldStopForNoStamina,
-    leadsToDemand: leadsToDemand
+    leadsToDemand: leadsToDemand,
+    isProducerPiece: isProducerPiece,
+    outputsFor: outputsFor,
+    buildGraph: buildGraph,
+    findRouteFrom: findRouteFrom,
+    buildNeed: buildNeed,
+    patchOfficialAutoGate: patchOfficialAutoGate
   });
 
   return {

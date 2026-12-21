@@ -138,10 +138,55 @@ System.register([], function (_export, _context) {
           set(this.menuRoot, n - 2);
           if (this.iconNode && this.iconNode.isValid) set(this.iconNode, n - 1);
         }
+        getUiWidth() {
+          var sw = this.screenW || 720;
+          return Math.max(360, Math.min(660, sw - 48));
+        }
+        getUiHeight() {
+          var sh = this.screenH || 1280;
+          return Math.max(620, Math.min(1160, sh - 80));
+        }
+        getMenuButtonY(slot) {
+          var order = { factory: 0, radar: 1, stage: 2, dualcombine: 3, citywar: 4 };
+          var idx = order[slot] == null ? 0 : order[slot];
+          return this.getUiHeight() / 2 - 190 - idx * 102;
+        }
+        getModalWidth() {
+          return this.getUiWidth();
+        }
+        getModalHeight() {
+          return this.getUiHeight();
+        }
+        buttonPalette(variant, pressed) {
+          var v = variant || 'default';
+          if (pressed) return { bg: [64, 98, 148, 255], border: [160, 220, 255, 255] };
+          if (v === 'panel' || v === 'modal') return { bg: [12, 18, 34, 248], border: [80, 160, 255, 255] };
+          if (v === 'status') return { bg: [18, 28, 48, 242], border: [72, 124, 186, 255] };
+          if (v === 'on') return { bg: [24, 88, 72, 255], border: [96, 230, 174, 255] };
+          if (v === 'tabOn') return { bg: [30, 92, 134, 255], border: [120, 230, 255, 255] };
+          if (v === 'tab') return { bg: [24, 34, 54, 255], border: [82, 118, 168, 255] };
+          if (v === 'secondary') return { bg: [26, 38, 62, 255], border: [88, 124, 178, 255] };
+          if (v === 'close') return { bg: [66, 38, 46, 255], border: [210, 120, 130, 255] };
+          return { bg: [38, 55, 88, 255], border: [100, 165, 235, 255] };
+        }
+        drawButton(g, w, h, radius, variant, pressed) {
+          var p = this.buttonPalette(variant, pressed);
+          this.panel(g, w, h, radius, new cc.Color(p.bg[0], p.bg[1], p.bg[2], p.bg[3]), new cc.Color(p.border[0], p.border[1], p.border[2], p.border[3]));
+        }
+        setButtonVariant(btn, variant) {
+          if (!btn || !btn.node || !btn.node.isValid || !btn.node.getComponent) return;
+          var g = btn.node.getComponent(cc.Graphics);
+          if (!g) return;
+          btn.variant = variant;
+          var w = btn.width || 0;
+          var h = btn.height || 0;
+          var radius = (btn.style && btn.style.radius) || 16;
+          this.drawButton(g, w, h, radius, variant, false);
+        }
         panel(g, w, h, radius, bg, border) {
           g.clear();
           g.fillColor = new cc.Color(0, 0, 0, 150);
-          g.roundRect(-w / 2 + 10, -h / 2 - 10, w, h, radius);
+          g.roundRect(-w / 2 + 8, -h / 2 - 8, w, h, radius);
           g.fill();
           g.fillColor = bg;
           g.roundRect(-w / 2, -h / 2, w, h, radius);
@@ -153,48 +198,131 @@ System.register([], function (_export, _context) {
             g.stroke();
           }
         }
-        makeLabel(parent, text, size, color, x, y, w, h) {
+        makeLabel(parent, text, size, color, x, y, w, h, opts) {
+          opts = opts || {};
           const n = new cc.Node('QOL_Label_' + text);
           const t = n.addComponent(cc.UITransform);
           t.setContentSize(w, h);
           const l = n.addComponent(cc.Label);
           l.string = text;
           l.fontSize = size;
-          l.lineHeight = size + 4;
+          l.lineHeight = opts.lineHeight || (size + 6);
           l.color = color;
-          l.horizontalAlign = cc.Label.HorizontalAlign.CENTER;
-          l.verticalAlign = cc.Label.VerticalAlign.CENTER;
+          if (opts.align === 'left') l.horizontalAlign = cc.Label.HorizontalAlign.LEFT;
+          else if (opts.align === 'right') l.horizontalAlign = cc.Label.HorizontalAlign.RIGHT;
+          else l.horizontalAlign = cc.Label.HorizontalAlign.CENTER;
+          l.verticalAlign = opts.valign === 'top' ? cc.Label.VerticalAlign.TOP : cc.Label.VerticalAlign.CENTER;
+          if (opts.wrap) {
+            try { l.enableWrapText = true; } catch (e) {}
+            try {
+              if (cc.Label.Overflow && cc.Label.Overflow.SHRINK) l.overflow = cc.Label.Overflow.SHRINK;
+            } catch (e) {}
+          }
           parent.addChild(n);
           n.setPosition(x, y, 0);
           return l;
         }
-        makeButton(parent, text, x, y, w, h, onClick) {
+        makeButton(parent, text, x, y, w, h, onClick, opts) {
+          opts = opts || {};
           const n = new cc.Node('QOL_Btn_' + text);
           const t = n.addComponent(cc.UITransform);
           t.setContentSize(w, h);
           const g = n.addComponent(cc.Graphics);
-          this.panel(g, w, h, 12, new cc.Color(40, 52, 80, 255), new cc.Color(90, 140, 200, 255));
-          const l = this.makeLabel(n, text, 28, new cc.Color(240, 245, 255, 255), 0, 0, w - 20, h - 10);
+          const radius = opts.radius || 16;
+          const variant = opts.variant || 'default';
+          this.drawButton(g, w, h, radius, variant, false);
+          const labelSize = opts.fontSize || 24;
+          const l = this.makeLabel(n, text, labelSize, opts.color || new cc.Color(240, 245, 255, 255), 0, 0, w - 24, h - 10, {
+            align: opts.align || 'center',
+            lineHeight: opts.lineHeight || (labelSize + 6),
+            wrap: !!opts.wrap,
+            valign: opts.valign
+          });
+          if (opts.hideLabel) l.node.active = false;
+          n.__qolButton = { w: w, h: h, radius: radius, variant: variant, opts: opts };
+          let touchStart = null;
+          let touchMoved = false;
+          let touchActive = false;
+          const stop = (e) => {
+            if (e) e.propagationStopped = true;
+          };
+          const beginPointer = () => {
+            if (touchActive) return;
+            touchActive = true;
+            this.pointerDownCount = (this.pointerDownCount || 0) + 1;
+            this.pointerDown = true;
+          };
+          const endPointer = () => {
+            if (!touchActive) return;
+            touchActive = false;
+            this.pointerDownCount = Math.max(0, (this.pointerDownCount || 1) - 1);
+            this.pointerDown = this.pointerDownCount > 0;
+          };
+          const resetPress = () => {
+            if (opts.press !== false) n.setScale(1, 1);
+          };
           n.on(cc.Node.EventType.TOUCH_START, (e) => {
-            e.propagationStopped = true;
+            stop(e);
+            beginPointer();
+            touchMoved = false;
+            const loc = e && e.getUILocation ? e.getUILocation() : null;
+            touchStart = loc ? { x: loc.x, y: loc.y } : null;
+            if (opts.press !== false) {
+              n.setScale(0.985, 0.985);
+              this.drawButton(g, w, h, radius, variant, true);
+            }
           }, this);
           n.on(cc.Node.EventType.TOUCH_MOVE, (e) => {
-            e.propagationStopped = true;
+            stop(e);
+            if (!touchStart || !e || !e.getUILocation) return;
+            const loc = e.getUILocation();
+            if (Math.abs(loc.x - touchStart.x) + Math.abs(loc.y - touchStart.y) > 24) {
+              touchMoved = true;
+              resetPress();
+              this.drawButton(g, w, h, radius, variant, false);
+            }
           }, this);
           n.on(cc.Node.EventType.TOUCH_END, (e) => {
-            e.propagationStopped = true;
-            try {
-              onClick();
-            } catch (e2) {
-              console.log('[QOL] button error: ' + e2);
+            stop(e);
+            endPointer();
+            const moved = touchMoved;
+            touchStart = null;
+            touchMoved = false;
+            resetPress();
+            this.drawButton(g, w, h, radius, variant, false);
+            if (!moved && typeof onClick === 'function') {
+              try {
+                onClick(e);
+              } catch (e2) {
+                console.log('[QOL] button error: ' + e2);
+              }
             }
           }, this);
           n.on(cc.Node.EventType.TOUCH_CANCEL, (e) => {
-            e.propagationStopped = true;
+            stop(e);
+            endPointer();
+            touchStart = null;
+            touchMoved = false;
+            resetPress();
+            this.drawButton(g, w, h, radius, variant, false);
           }, this);
           parent.addChild(n);
           n.setPosition(x, y, 0);
-          return { node: n, label: l };
+          return { node: n, label: l, width: w, height: h, variant: variant, style: opts };
+        }
+        makeStatusCard(parent, title, text, y, accent) {
+          const pw = this.getUiWidth();
+          const card = this.makeButton(parent, '', 0, y, pw - 40, 96, () => {}, {
+            variant: 'status', press: false, radius: 18, hideLabel: true
+          });
+          this.makeLabel(card.node, title, 18, new cc.Color(150, 190, 235, 255), 0, 28, pw - 84, 26, {
+            lineHeight: 22, align: 'center'
+          });
+          const statusLabel = this.makeLabel(card.node, text, 20, accent || new cc.Color(232, 240, 255, 255), 0, -12, pw - 84, 54, {
+            lineHeight: 25, align: 'center', wrap: true
+          });
+          card.statusLabel = statusLabel;
+          return card;
         }
         makeIcon(parent, sw, sh) {
           const icon = new cc.Node('QOL_ICON');
@@ -218,8 +346,22 @@ System.register([], function (_export, _context) {
             l.outlineWidth = 2;
           } catch (e) {
           }
+          let iconTouchActive = false;
+          const beginIconPointer = () => {
+            if (iconTouchActive) return;
+            iconTouchActive = true;
+            this.pointerDownCount = (this.pointerDownCount || 0) + 1;
+            this.pointerDown = true;
+          };
+          const endIconPointer = () => {
+            if (!iconTouchActive) return;
+            iconTouchActive = false;
+            this.pointerDownCount = Math.max(0, (this.pointerDownCount || 1) - 1);
+            this.pointerDown = this.pointerDownCount > 0;
+          };
           icon.on(cc.Node.EventType.TOUCH_START, (e) => {
             e.propagationStopped = true;
+            beginIconPointer();
             this.iconDragStart = e.getUILocation();
             this.iconDragPos = icon.getPosition();
             this.iconDragged = false;
@@ -238,6 +380,7 @@ System.register([], function (_export, _context) {
           }, this);
           icon.on(cc.Node.EventType.TOUCH_END, (e) => {
             e.propagationStopped = true;
+            endIconPointer();
             const wasDrag = this.iconDragged;
             this.iconDragStart = null;
             this.iconDragPos = null;
@@ -246,6 +389,7 @@ System.register([], function (_export, _context) {
           }, this);
           icon.on(cc.Node.EventType.TOUCH_CANCEL, (e) => {
             e.propagationStopped = true;
+            endIconPointer();
             this.iconDragStart = null;
             this.iconDragPos = null;
             this.iconDragged = false;
@@ -262,6 +406,10 @@ System.register([], function (_export, _context) {
             const size = ut ? ut.contentSize : { width: 720, height: 1280 };
             const sw = size.width || 720;
             const sh = size.height || 1280;
+            this.screenW = sw;
+            this.screenH = sh;
+            this.pointerDownCount = 0;
+            this.pointerDown = false;
             console.log('[QOL] buildUI canvas=' + parent.name + ' size=' + sw + 'x' + sh);
 
             if (this.iconNode && this.iconNode.isValid) this.iconNode.destroy();
@@ -272,6 +420,8 @@ System.register([], function (_export, _context) {
             this.dimNode = null;
             this.radarBtn = null;
             this.radarStatusLabel = null;
+            this.stageBtn = null;
+            this.stageStatusLabel = null;
 
             const dim = new cc.Node('QOL_DIM');
             const dimUt = dim.addComponent(cc.UITransform);
@@ -287,27 +437,31 @@ System.register([], function (_export, _context) {
             parent.addChild(dim);
             this.dimNode = dim;
 
-            const pw = 380;
-            const ph = 640;
+            const pw = this.getUiWidth();
+            const ph = this.getUiHeight();
             const panel = new cc.Node('QOL_MENU_ROOT');
             const panelUt = panel.addComponent(cc.UITransform);
             panelUt.setContentSize(pw, ph);
             const pg = panel.addComponent(cc.Graphics);
-            this.panel(pg, pw, ph, 22, new cc.Color(18, 24, 40, 245), new cc.Color(80, 160, 255, 255));
+            this.panel(pg, pw, ph, 24, new cc.Color(14, 20, 36, 250), new cc.Color(84, 168, 255, 255));
             panel.on(cc.Node.EventType.TOUCH_START, (e) => { e.propagationStopped = true; }, this);
             panel.on(cc.Node.EventType.TOUCH_MOVE, (e) => { e.propagationStopped = true; }, this);
             panel.on(cc.Node.EventType.TOUCH_END, (e) => { e.propagationStopped = true; }, this);
             panel.on(cc.Node.EventType.TOUCH_CANCEL, (e) => { e.propagationStopped = true; }, this);
             parent.addChild(panel);
-            panel.setPosition(0, 20, 0);
+            panel.setPosition(0, 0, 0);
             this.menuRoot = panel;
 
-            this.makeLabel(panel, 'AUTO CHẾ ĐỒ', 30, new cc.Color(120, 220, 255, 255), 12, ph / 2 - 44, pw - 200, 48);
-            this.makeLabel(panel, 'Chọn chế độ rồi bật auto', 18, new cc.Color(150, 170, 200, 255), 0, ph / 2 - 80, pw - 40, 26);
+            this.makeLabel(panel, 'AUTO CHẾ ĐỘ', 34, new cc.Color(120, 225, 255, 255), -20, ph / 2 - 64, pw - 180, 52, {
+              lineHeight: 40
+            });
+            this.makeLabel(panel, 'Chọn chế độ rồi bật auto', 21, new cc.Color(170, 190, 220, 255), 0, ph / 2 - 114, pw - 48, 30, {
+              lineHeight: 26
+            });
 
             const titleBar = new cc.Node('QOL_TITLEBAR');
             const tbUt = titleBar.addComponent(cc.UITransform);
-            tbUt.setContentSize(pw - 120, 70);
+            tbUt.setContentSize(pw - 150, 80);
             titleBar.on(cc.Node.EventType.TOUCH_START, (e) => {
               e.propagationStopped = true;
               this.dragStart = e.getUILocation();
@@ -324,30 +478,27 @@ System.register([], function (_export, _context) {
               this.dragStart = null;
             }, this);
             panel.addChild(titleBar);
-            titleBar.setPosition(0, ph / 2 - 60, 0);
+            titleBar.setPosition(0, ph / 2 - 62, 0);
 
-            const closeBtn = this.makeButton(panel, 'X', pw / 2 - 42, ph / 2 - 42, 54, 54, () => {
+            const closeBtn = this.makeButton(panel, 'X', pw / 2 - 48, ph / 2 - 48, 64, 64, () => {
               this.setMenuVisible(false);
-            });
+            }, { variant: 'close', fontSize: 28, radius: 18 });
             closeBtn.node.setSiblingIndex(panel.children.length - 1);
 
-            this.radarBtn = this.makeButton(panel, 'AUTO TÌNH BÁO: OFF', 0, 90, 330, 52, () => {
+            this.radarBtn = this.makeButton(panel, 'AUTO TÌNH BÁO: ' + (this.radarAutoOn ? 'BẬT' : 'TẮT'), 0, this.getMenuButtonY('radar'), pw - 40, 88, () => {
               this.onToggleRadarAuto();
-            });
-            this.radarBtn.label.fontSize = 22;
-            this.radarBtn.label.lineHeight = 26;
-            this.stageBtn = this.makeButton(panel, 'AUTO ẢI: OFF', 0, 20, 330, 52, () => {
+            }, { fontSize: 26, lineHeight: 32, radius: 18, variant: this.radarAutoOn ? 'on' : 'default' });
+            this.stageBtn = this.makeButton(panel, 'AUTO ẢI: ' + (this.stageAutoOn ? 'BẬT' : 'TẮT'), 0, this.getMenuButtonY('stage'), pw - 40, 88, () => {
               this.onToggleStageAuto();
-            });
-            this.stageBtn.label.fontSize = 23;
-            this.stageBtn.label.lineHeight = 27;
-            this.radarStatusLabel = this.makeLabel(panel, this.radarStatus, 13, new cc.Color(255, 210, 130, 255), 0, -35, 360, 24);
-            this.stageStatusLabel = this.makeLabel(panel, this.stageStatus, 15, new cc.Color(150, 220, 180, 255), 0, -70, 350, 24);
+            }, { fontSize: 26, lineHeight: 32, radius: 18, variant: this.stageAutoOn ? 'on' : 'default' });
 
-            this.stageBtn.label.string = 'AUTO ẢI: ' + (this.stageAutoOn ? 'BẬT' : 'TẮT');
-            this.radarBtn.label.string = 'AUTO TÌNH BÁO: ' + (this.radarAutoOn ? 'BẬT' : 'TẮT');
-            this.radarStatusLabel.string = this.radarStatus;
-            this.stageStatusLabel.string = this.stageStatus;
+            const radarCard = this.makeStatusCard(panel, 'TRẠNG THÁI TÌNH BÁO', this.radarStatus, ph / 2 - 722, new cc.Color(255, 215, 150, 255));
+            const stageCard = this.makeStatusCard(panel, 'TRẠNG THÁI ẢI', this.stageStatus, ph / 2 - 828, new cc.Color(165, 236, 195, 255));
+            this.radarStatusLabel = radarCard.statusLabel;
+            this.stageStatusLabel = stageCard.statusLabel;
+            this.makeLabel(panel, 'Kéo thanh tiêu đề để di chuyển menu', 18, new cc.Color(130, 155, 195, 255), 0, -ph / 2 + 42, pw - 60, 28, {
+              lineHeight: 24
+            });
 
             this.menuRoot.active = false;
             this.dimNode.active = false;
@@ -370,6 +521,7 @@ System.register([], function (_export, _context) {
           this.menuVisible = v;
           if (this.menuRoot) this.menuRoot.active = v;
           if (this.dimNode) this.dimNode.active = v;
+          if (this.iconNode) this.iconNode.active = !v;
           this.bringToFront();
           console.log('[QOL] menu ' + (v ? 'shown' : 'hidden'));
         }
@@ -399,6 +551,7 @@ System.register([], function (_export, _context) {
           if (this.radarBtn && this.radarBtn.label && this.radarBtn.label.isValid) {
             this.radarBtn.label.string = 'AUTO TÌNH BÁO: ' + (this.radarAutoOn ? 'BẬT' : 'TẮT');
           }
+          this.setButtonVariant(this.radarBtn, this.radarAutoOn ? 'on' : 'default');
           console.log('[QOL] radar auto ' + (this.radarAutoOn ? 'on' : 'off'));
         }
         async loadStageApi() {
@@ -583,6 +736,7 @@ System.register([], function (_export, _context) {
           if (this.stageBtn && this.stageBtn.label && this.stageBtn.label.isValid) {
             this.stageBtn.label.string = 'AUTO ẢI: BẬT';
           }
+          this.setButtonVariant(this.stageBtn, 'on');
           try {
             api.BSEntry.storage.setPrivateCookie('QOL_STAGE_AUTO', 1);
             api.BSEntry.storage.setPrivateCookie(api.StorageForeverKey.AUTO_STATE_BATTLE, 1);
@@ -621,6 +775,7 @@ System.register([], function (_export, _context) {
           if (this.stageBtn && this.stageBtn.label && this.stageBtn.label.isValid) {
             this.stageBtn.label.string = 'AUTO ẢI: TẮT';
           }
+          this.setButtonVariant(this.stageBtn, 'default');
           this.setStageFastSkip(false);
           this.clearOfficialStageAuto();
           this.setStageStatus('Ải: OFF' + (reason ? ' | ' + reason : ''));

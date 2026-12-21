@@ -8,9 +8,15 @@ System.register([], function (_export, _context) {
   var API_RETRY_MS = 5000;
   var PENDING_MS = 10000;
   var CONFIG_KEY = 'QOL_AUTO_PRODUCTION_V2';
-  var CONFIG_VERSION = 2;
-  var PAGE_SIZE = 6;
-  var PICKER_PAGE_SIZE = 8;
+  var CONFIG_VERSION = 3;
+  var PAGE_SIZE = 3;
+  var PICKER_PAGE_SIZE = 5;
+  var PICKER_EQUIP_PAGE_SIZE = 5;
+  var EQUIP_TICK_MS = 250;
+  var EQUIP_PICK_MARGIN_SEC = 0.2;
+  var EQUIP_PICK_RETRY_MS = 2000;
+  var EQUIP_START_GUARD_MS = 5000;
+  var EQUIP_TYPE_ORDER = { '武器': 0, '防具': 1, '饰品': 2 };
   var KIND_FACTORY = 'factory';
   var KIND_EQUIP = 'equip';
   var KIND_FARM = 'farm';
@@ -75,6 +81,14 @@ System.register([], function (_export, _context) {
     return text.slice(0, Math.max(1, max - 1)) + '…';
   }
 
+  function uiWidth(app) {
+    return app && typeof app.getUiWidth === 'function' ? app.getUiWidth() : 660;
+  }
+
+  function uiHeight(app) {
+    return app && typeof app.getUiHeight === 'function' ? app.getUiHeight() : 1160;
+  }
+
   function formatDuration(seconds) {
     var sec = Math.max(0, Math.round(num(seconds, 0)));
     if (!sec) return '0s';
@@ -91,12 +105,27 @@ System.register([], function (_export, _context) {
     return sec + 's';
   }
 
-  function qualityLabel(value) {
+  function qualityIndexFromValue(value) {
     var text = value ? String(value).toUpperCase() : '';
+    if (text === 'GREEN' || text === '绿' || text === 'LỤC') return 1;
+    if (text === 'BLUE' || text === '蓝' || text === 'XANH') return 2;
+    if (text === 'PURPLE' || text === '紫' || text === 'TÍM') return 3;
+    if (text === 'ORANGE' || text === '橙' || text === 'CAM') return 4;
+    if (text === 'RED' || text === '红' || text === 'ĐỎ') return 5;
+    if (text === 'THÁNH' || text === 'THANH' || text === 'HOLY' || text === 'SAINT' || text === '圣' || text === '聖') return 6;
+    return 0;
+  }
+
+  function qualityLabel(value, index) {
+    var rank = num(index, 0);
+    if (rank > 5) return 'Thánh';
+    var text = value ? String(value).toUpperCase() : '';
+    if (text === 'GREEN' || text === '绿') return 'Lục';
     if (text === 'BLUE' || text === '蓝') return 'Xanh';
     if (text === 'PURPLE' || text === '紫') return 'Tím';
     if (text === 'ORANGE' || text === '橙') return 'Cam';
     if (text === 'RED' || text === '红') return 'Đỏ';
+    if (text === 'THÁNH' || text === 'THANH' || text === 'HOLY' || text === 'SAINT' || text === '圣' || text === '聖') return 'Thánh';
     return '';
   }
 
@@ -104,10 +133,12 @@ System.register([], function (_export, _context) {
     var first = costItem && costItem[0] && costItem[0][0];
     if (!first) return '';
     var text = String(first);
+    if (text.indexOf('绿') === 0) return 'Lục';
     if (text.indexOf('蓝') === 0) return 'Xanh';
     if (text.indexOf('紫') === 0) return 'Tím';
     if (text.indexOf('橙') === 0) return 'Cam';
     if (text.indexOf('红') === 0) return 'Đỏ';
+    if (text.indexOf('圣') === 0 || text.indexOf('聖') === 0) return 'Thánh';
     return '';
   }
 
@@ -116,6 +147,11 @@ System.register([], function (_export, _context) {
     if (value === '防具') return 'Giáp';
     if (value === '饰品') return 'Trang sức';
     return value ? String(value) : '';
+  }
+
+  function equipTypeRank(value) {
+    var text = value ? String(value) : '';
+    return Object.prototype.hasOwnProperty.call(EQUIP_TYPE_ORDER, text) ? EQUIP_TYPE_ORDER[text] : 9;
   }
 
   function normalizeConfig(raw) {
@@ -132,12 +168,33 @@ System.register([], function (_export, _context) {
       var e = entries[id];
       if (!e || typeof e !== 'object') continue;
       if (KINDS.indexOf(e.kind) < 0) continue;
-      out.entries[String(id)] = {
-        kind: e.kind,
-        buildType: e.buildType == null ? '' : String(e.buildType),
-        enabled: !!e.enabled,
-        productId: e.productId == null ? '' : String(e.productId)
-      };
+      var productId = e.productId == null ? '' : String(e.productId);
+      var productIds = [];
+      var seen = {};
+      var rawIds = Array.isArray(e.productIds) ? e.productIds : [];
+      for (var pi = 0; pi < rawIds.length; pi++) {
+        var pid = rawIds[pi] == null ? '' : String(rawIds[pi]);
+        if (!pid || seen[pid]) continue;
+        seen[pid] = true;
+        productIds.push(pid);
+      }
+      if (!productIds.length && productId) productIds.push(productId);
+      if (e.kind === KIND_FACTORY) {
+        out.entries[String(id)] = {
+          kind: e.kind,
+          buildType: e.buildType == null ? '' : String(e.buildType),
+          enabled: !!e.enabled,
+          productIds: productIds,
+          productId: productIds[0] || ''
+        };
+      } else {
+        out.entries[String(id)] = {
+          kind: e.kind,
+          buildType: e.buildType == null ? '' : String(e.buildType),
+          enabled: !!e.enabled,
+          productId: productId || productIds[0] || ''
+        };
+      }
     }
     return out;
   }
@@ -208,6 +265,8 @@ System.register([], function (_export, _context) {
     this.seqIndex = 0;
     this.timer = null;
     this.seqTimer = null;
+    this.equipTimer = null;
+    this.equipBusy = false;
     this.configTimer = null;
     this.menuButton = null;
     this.lastMenuLabel = '';
@@ -217,9 +276,15 @@ System.register([], function (_export, _context) {
     this.picker = null;
     this.status = 'Sẵn sàng';
     this.lastStatus = '';
+    this.lastFactoryReason = '';
     this.startCooldown = {};
     this.pendingByBuilding = new Map();
+    this.equipPending = new Map();
+    this.equipPickAt = {};
+    this.equipStartAt = {};
     this.productCache = {};
+    this.equipMetaCache = null;
+    this.equipFilter = '';
     this.lastCollectAt = 0;
     this.petCollectAt = 0;
   }
@@ -292,6 +357,17 @@ System.register([], function (_export, _context) {
     log(text);
   };
 
+  ProductionController.prototype.waitStatus = function () {
+    var reason = this.lastFactoryReason;
+    if (reason === 'full') return 'Kho đầy';
+    if (reason === 'queue') return 'Hàng đợi đầy';
+    if (reason === 'cost') return 'Chờ nguyên liệu';
+    if (reason === 'locked') return 'Món chưa mở khóa';
+    if (reason === 'empty') return 'Chưa chọn món';
+    if (reason === 'send') return 'Gửi sản xuất lỗi';
+    return 'Chờ tài nguyên/kho';
+  };
+
   ProductionController.prototype.menuLabel = function () {
     return 'AUTO SẢN XUẤT: ' + (this.enabled ? 'BẬT' : 'TẮT');
   };
@@ -307,13 +383,11 @@ System.register([], function (_export, _context) {
       return;
     }
     var self = this;
-    var btn = app.makeButton(panel, this.menuLabel(), 0, 160, 330, 54, function () {
+    var y = app && typeof app.getMenuButtonY === 'function' ? app.getMenuButtonY('factory') : 390;
+    var w = app && typeof app.getUiWidth === 'function' ? app.getUiWidth() - 40 : 620;
+    var btn = app.makeButton(panel, this.menuLabel(), 0, y, w, 88, function () {
       self.openConfig();
-    });
-    if (btn && btn.label) {
-      btn.label.fontSize = 22;
-      btn.label.lineHeight = 26;
-    }
+    }, { fontSize: 26, lineHeight: 32, radius: 18, variant: this.enabled ? 'on' : 'default' });
     this.menuButton = btn;
     this.lastMenuLabel = '';
     this.refreshMenuButton();
@@ -323,9 +397,13 @@ System.register([], function (_export, _context) {
     var btn = this.menuButton;
     if (!btn || !btn.node || !btn.node.isValid || !btn.label) return;
     var label = this.menuLabel();
-    if (label === this.lastMenuLabel) return;
-    this.lastMenuLabel = label;
-    btn.label.string = label;
+    if (label !== this.lastMenuLabel) {
+      this.lastMenuLabel = label;
+      btn.label.string = label;
+    }
+    if (this.app && typeof this.app.setButtonVariant === 'function') {
+      this.app.setButtonVariant(btn, this.enabled ? 'on' : 'default');
+    }
   };
 
   ProductionController.prototype.openConfig = function () {
@@ -336,7 +414,9 @@ System.register([], function (_export, _context) {
       return;
     }
     var self = this;
-    var root = app.makeButton(app.menuRoot, ' ', 0, 0, 360, 620, function () {});
+    var root = app.makeButton(app.menuRoot, ' ', 0, 0, uiWidth(app), uiHeight(app), function () {}, {
+      variant: 'panel', press: false, radius: 24, hideLabel: true
+    });
     if (!root || !root.node) return;
     root.node.setSiblingIndex(app.menuRoot.children.length - 1);
     this.configRoot = root;
@@ -347,6 +427,7 @@ System.register([], function (_export, _context) {
     this.refreshConfig();
     if (this.configTimer) clearInterval(this.configTimer);
     this.configTimer = setInterval(function () {
+      if (app && app.pointerDown) return;
       if (self.configRoot && self.configRoot.node && self.configRoot.node.isValid && !self.picker) {
         self.refreshConfig();
       }
@@ -378,24 +459,42 @@ System.register([], function (_export, _context) {
     var app = this.app;
     var Color = this.engine.Color;
     var self = this;
-    app.makeLabel(root, title, 22, new Color(120, 220, 255, 255), 0, 286, 280, 34);
-    var close = app.makeButton(root, 'X', 160, 286, 40, 40, function () {
-      self.closeConfig();
+    var pw = uiWidth(app);
+    var ph = uiHeight(app);
+    app.makeLabel(root, title, 32, new Color(120, 225, 255, 255), -20, ph / 2 - 64, pw - 180, 52, {
+      lineHeight: 38
     });
-    if (close && close.label) close.label.fontSize = 18;
+    var close = app.makeButton(root, 'X', pw / 2 - 48, ph / 2 - 48, 64, 64, function () {
+      self.closeConfig();
+    }, { variant: 'close', fontSize: 30, radius: 18 });
+    if (close && close.label) close.label.fontSize = 30;
   };
 
   ProductionController.prototype.drawLoading = function () {
     var root = this.configRoot;
     if (!root || !root.node || !root.node.isValid) return;
     clearNode(root.node);
+    var app = this.app;
+    var pw = uiWidth(app);
     this.drawHeader(root.node, 'SẢN XUẤT TỰ ĐỘNG');
-    this.app.makeLabel(root.node, shortName(this.status, 48), 14, new this.engine.Color(190, 210, 235, 255), 0, -20, 330, 28);
+    app.makeLabel(root.node, this.status || 'Đang tải...', 24, new this.engine.Color(210, 225, 245, 255), 0, 120, pw - 80, 120, {
+      wrap: true, lineHeight: 30
+    });
+  };
+
+  ProductionController.prototype.isEventFactory = function (b, api) {
+    if (!b) return false;
+    var w = (api && api.wellKnownBuilding) || {};
+    if (w.BUILDING_FESTIVAL && b.buildType === w.BUILDING_FESTIVAL) return true;
+    if (b.buildType === '活动工厂') return true;
+    var name = safe(function () { return b.buildCfg.name; }, '');
+    return name === 'Xưởng Sự Kiện';
   };
 
   ProductionController.prototype.buildingKind = function (b, api) {
     if (!b) return null;
-    var w = api.wellKnownBuilding;
+    var w = (api && api.wellKnownBuilding) || {};
+    if (this.isEventFactory(b, api)) return null;
     if (b.isFactory && b.isFactory()) {
       if (b.buildType === w.BUILDING_SUPPLY_FACTORY || b.buildType === w.BUILDING_CHIP_FACTORY) return null;
       if (!b.factory) return null;
@@ -453,18 +552,165 @@ System.register([], function (_export, _context) {
         enabled: false,
         productId: ''
       };
+      if (kind === KIND_FACTORY) e.productIds = [];
       this.config.entries[id] = e;
     }
     if (e) {
       e.kind = kind;
       e.buildType = b.buildType ? String(b.buildType) : '';
+      if (kind === KIND_FACTORY) {
+        if (!Array.isArray(e.productIds)) {
+          e.productIds = e.productId ? [String(e.productId)] : [];
+        }
+        e.productId = e.productIds.length ? String(e.productIds[0]) : '';
+      }
     }
     return e || null;
   };
 
+  ProductionController.prototype.entryProductIds = function (entry) {
+    if (!entry) return [];
+    var ids = [];
+    var seen = {};
+    var raw = entry.kind === KIND_FACTORY && Array.isArray(entry.productIds) ? entry.productIds : [];
+    for (var i = 0; i < raw.length; i++) {
+      var id = raw[i] == null ? '' : String(raw[i]);
+      if (!id || seen[id]) continue;
+      seen[id] = true;
+      ids.push(id);
+    }
+    if (!ids.length && entry.productId) ids.push(String(entry.productId));
+    return ids;
+  };
+
+  ProductionController.prototype.setEntryProductIds = function (entry, ids) {
+    if (!entry) return [];
+    var list = [];
+    var seen = {};
+    for (var i = 0; i < (ids || []).length; i++) {
+      var id = ids[i] == null ? '' : String(ids[i]);
+      if (!id || seen[id]) continue;
+      seen[id] = true;
+      list.push(id);
+    }
+    if (entry.kind === KIND_FACTORY) entry.productIds = list;
+    entry.productId = list.length ? String(list[0]) : '';
+    return list;
+  };
+
+  ProductionController.prototype.sortProductIds = function (kind, b, ids, api) {
+    var list = this.getProducts(kind, b, api);
+    var order = {};
+    for (var i = 0; i < list.length; i++) order[String(list[i].id)] = i;
+    var out = (ids || []).slice();
+    out.sort(function (a, c) {
+      var ia = Object.prototype.hasOwnProperty.call(order, String(a)) ? order[String(a)] : 9999;
+      var ic = Object.prototype.hasOwnProperty.call(order, String(c)) ? order[String(c)] : 9999;
+      return ia - ic;
+    });
+    return out;
+  };
+
+  ProductionController.prototype.orderedEntryProducts = function (kind, b, entry, api) {
+    var ids = this.entryProductIds(entry);
+    var list = this.getProducts(kind, b, api);
+    var byId = {};
+    var order = {};
+    for (var i = 0; i < list.length; i++) {
+      byId[String(list[i].id)] = list[i];
+      order[String(list[i].id)] = i;
+    }
+    var out = [];
+    for (var j = 0; j < ids.length; j++) {
+      var product = byId[ids[j]];
+      if (product) out.push(product);
+    }
+    out.sort(function (a, c) {
+      var ia = Object.prototype.hasOwnProperty.call(order, String(a.id)) ? order[String(a.id)] : 9999;
+      var ic = Object.prototype.hasOwnProperty.call(order, String(c.id)) ? order[String(c.id)] : 9999;
+      return ia - ic;
+    });
+    return out;
+  };
+
   ProductionController.prototype.productCacheKey = function (kind, b) {
     if (kind === KIND_FACTORY) return kind + ':' + (b.buildType || '');
+    if (kind === KIND_EQUIP) {
+      var types = this.equipAllowedTypes(b);
+      return kind + ':' + (types ? types.slice().sort().join('|') : '*');
+    }
     return kind;
+  };
+
+  ProductionController.prototype.equipAllowedTypes = function (b) {
+    var raw = b && (b.equipType || (b.buildCfg && b.buildCfg.equipType));
+    if (typeof raw === 'function') raw = safe(raw, null);
+    if (Array.isArray(raw) && raw.length) return raw.map(function (v) { return String(v); });
+    if (typeof raw === 'string' && raw) return [raw];
+    return null;
+  };
+
+  ProductionController.prototype.equipMeta = function (api) {
+    if (this.equipMetaCache) return this.equipMetaCache;
+    var makes = safe(function () { return api.configManager.instance.get('BuildingEquipMakeCfg', '*'); }, []) || [];
+    if (!makes.length) return null;
+    var libs = safe(function () { return api.configManager.instance.get('EquipMakeLibCfg', '*'); }, []) || [];
+    var equips = safe(function () { return api.configManager.instance.get('EquipCfg', '*'); }, []) || [];
+    var equipById = {};
+    var libById = {};
+    for (var i = 0; i < equips.length; i++) {
+      var e = equips[i];
+      if (e && e.id != null) equipById[String(e.id)] = e;
+    }
+    for (var j = 0; j < libs.length; j++) {
+      var l = libs[j];
+      if (!l || l.libId == null || l.equipId == null) continue;
+      var key = String(l.libId);
+      if (!libById[key]) libById[key] = [];
+      libById[key].push(l);
+    }
+    this.equipMetaCache = { makes: makes, equipById: equipById, libById: libById };
+    return this.equipMetaCache;
+  };
+
+  ProductionController.prototype.equipQualityInfo = function (meta, make) {
+    var best = null;
+    var outputs = [];
+    var libs = meta && make && meta.libById[String(make.libId)] ? meta.libById[String(make.libId)] : [];
+    for (var i = 0; i < libs.length; i++) {
+      var id = String(libs[i].equipId);
+      var cfg = meta.equipById[id];
+      if (!cfg) continue;
+      outputs.push(id);
+      var qi = num(cfg.qualityIndex, qualityIndexFromValue(cfg.quality));
+      if (!best || qi > best.qualityIndex) {
+        best = {
+          quality: qualityLabel(cfg.quality, qi),
+          qualityIndex: qi,
+          qualityName: cfg.qualityName ? String(cfg.qualityName) : ''
+        };
+      }
+    }
+    if (!best || !best.qualityIndex) {
+      var fallback = qualityFromCost(make && make.costItem);
+      var fallbackIndex = qualityIndexFromValue(fallback);
+      best = { quality: fallback, qualityIndex: fallbackIndex, qualityName: '' };
+    }
+    best.outputs = outputs;
+    return best;
+  };
+
+  ProductionController.prototype.getEquipTypes = function (api) {
+    var list = this.getProducts(KIND_EQUIP, null, api);
+    var seen = {};
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var raw = list[i].category || '';
+      if (!raw || seen[raw]) continue;
+      seen[raw] = true;
+      out.push({ value: raw, label: list[i].categoryLabel || equipTypeLabel(raw) || raw });
+    }
+    return out;
   };
 
   ProductionController.prototype.getProducts = function (kind, b, api) {
@@ -513,11 +759,15 @@ System.register([], function (_export, _context) {
       }
       list.sort(function (a, c) { return a.seconds - c.seconds; });
     } else if (kind === KIND_EQUIP) {
-      var makes = safe(function () { return api.configManager.instance.get('BuildingEquipMakeCfg', '*'); }, []) || [];
+      var meta = this.equipMeta(api);
+      var makes = meta ? meta.makes : [];
+      var allowed = this.equipAllowedTypes(b);
       for (var k = 0; k < makes.length; k++) {
         var m = makes[k];
         if (!m || m.makeId == null) continue;
-        var q = qualityFromCost(m.costItem);
+        if (allowed && allowed.indexOf(String(m.type)) < 0) continue;
+        var qInfo = this.equipQualityInfo(meta, m);
+        var q = qInfo.quality;
         var type = equipTypeLabel(m.type);
         list.push({
           id: String(m.makeId),
@@ -526,13 +776,20 @@ System.register([], function (_export, _context) {
           unlockLevel: 0,
           season: num(m.season, 1),
           cost: m.costItem || [],
-          quality: q
+          quality: q,
+          qualityIndex: qInfo.qualityIndex,
+          category: m.type == null ? '' : String(m.type),
+          categoryLabel: type || (m.type == null ? '' : String(m.type)),
+          outputs: qInfo.outputs
         });
       }
       list.sort(function (a, c) {
-        var t = String(a.name).localeCompare(String(c.name));
-        if (t) return t;
-        return a.seconds - c.seconds;
+        var ta = equipTypeRank(a.category);
+        var tc = equipTypeRank(c.category);
+        if (ta !== tc) return ta - tc;
+        if (a.qualityIndex !== c.qualityIndex) return a.qualityIndex - c.qualityIndex;
+        if (a.seconds !== c.seconds) return a.seconds - c.seconds;
+        return num(a.id, 0) - num(c.id, 0);
       });
     } else if (kind === KIND_PET) {
       var pets = safe(function () { return api.configManager.instance.get('PetBreedCfg', '*'); }, []) || [];
@@ -607,8 +864,22 @@ System.register([], function (_export, _context) {
   ProductionController.prototype.buildingLabel = function (b, kind, index) {
     var name = safe(function () { return b.buildCfg.name; }, '') || b.buildType || String(b.id);
     if (kind === KIND_FARM) name += ' ' + (index + 1);
-    else name += ' L' + num(b.level, 0);
-    return shortName(name, 18);
+    else if (kind !== KIND_FACTORY) name += ' L' + num(b.level, 0);
+    return name;
+  };
+
+  ProductionController.prototype.entryDisplayLabel = function (b, kind, entry) {
+    if (kind !== KIND_FACTORY) {
+      var single = this.getProduct(kind, b, entry ? entry.productId : '', this.api);
+      if (!single) return 'CHỌN MÓN';
+      return this.productLabel(kind, single).replace(' · ', '\n');
+    }
+    var selected = this.orderedEntryProducts(kind, b, entry, this.api);
+    if (!selected.length) return 'CHỌN MÓN';
+    var info = this.productStockInfo(this.api, b, selected[0]);
+    var tail = 'Kho: ' + this.stockText(info);
+    if (selected.length > 1) tail += ' · +' + (selected.length - 1) + ' món';
+    return selected[0].name + '\n' + tail;
   };
 
   ProductionController.prototype.refreshConfig = function () {
@@ -627,43 +898,44 @@ System.register([], function (_export, _context) {
     clearNode(root.node);
     var self = this;
     var Color = this.engine.Color;
+    var pw = uiWidth(app);
+    var ph = uiHeight(app);
+    var innerW = pw - 40;
     this.drawHeader(root.node, 'SẢN XUẤT TỰ ĐỘNG');
 
-    var autoBtn = app.makeButton(root.node, 'AUTO: ' + (this.enabled ? 'BẬT' : 'TẮT'), 0, 244, 300, 40, function () {
+    app.makeButton(root.node, 'AUTO: ' + (this.enabled ? 'BẬT' : 'TẮT'), 0, ph / 2 - 138, innerW, 70, function () {
       self.toggleAuto();
-    });
-    if (autoBtn && autoBtn.label) autoBtn.label.fontSize = 20;
+    }, { fontSize: 28, lineHeight: 34, radius: 18, variant: this.enabled ? 'on' : 'default' });
 
-    var intervalBtn = app.makeButton(root.node, 'CK: ' + this.config.intervalSec + 's', -78, 206, 150, 34, function () {
+    var halfW = Math.floor((innerW - 16) / 2);
+    var halfX = Math.floor(halfW / 2) + 8;
+    app.makeButton(root.node, 'CK: ' + this.config.intervalSec + 's', -halfX, ph / 2 - 222, halfW, 62, function () {
       self.cycleInterval();
-    });
-    if (intervalBtn && intervalBtn.label) intervalBtn.label.fontSize = 15;
-
-    var styleBtn = app.makeButton(root.node, 'KIỂU: ' + (this.config.sequential ? 'LẦN LƯỢT' : 'TẤT CẢ'), 78, 206, 150, 34, function () {
+    }, { fontSize: 23, radius: 16, variant: 'secondary' });
+    app.makeButton(root.node, 'KIỂU: ' + (this.config.sequential ? 'LẦN LƯỢT' : 'TẤT CẢ'), halfX, ph / 2 - 222, halfW, 62, function () {
       self.toggleSequential();
-    });
-    if (styleBtn && styleBtn.label) styleBtn.label.fontSize = 14;
-
-    var onAll = app.makeButton(root.node, 'BẬT HẾT', -78, 170, 150, 32, function () {
+    }, { fontSize: 22, radius: 16, variant: 'secondary' });
+    app.makeButton(root.node, 'BẬT HẾT', -halfX, ph / 2 - 300, halfW, 60, function () {
       self.toggleTab(true);
-    });
-    if (onAll && onAll.label) onAll.label.fontSize = 14;
-
-    var offAll = app.makeButton(root.node, 'TẮT HẾT', 78, 170, 150, 32, function () {
+    }, { fontSize: 22, radius: 16, variant: 'on' });
+    app.makeButton(root.node, 'TẮT HẾT', halfX, ph / 2 - 300, halfW, 60, function () {
       self.toggleTab(false);
-    });
-    if (offAll && offAll.label) offAll.label.fontSize = 14;
+    }, { fontSize: 22, radius: 16, variant: 'secondary' });
 
+    var gap = 10;
+    var tabW = Math.floor((innerW - gap * (KINDS.length - 1)) / KINDS.length);
+    var tabsTotal = tabW * KINDS.length + gap * (KINDS.length - 1);
+    var tabStart = -tabsTotal / 2 + tabW / 2;
     for (var t = 0; t < KINDS.length; t++) {
       (function (kind, idx) {
-        var label = (self.tab === kind ? '• ' : '') + KIND_LABEL[kind];
-        var tb = app.makeButton(root.node, label, -123 + idx * 82, 132, 78, 30, function () {
+        var activeTab = self.tab === kind;
+        var label = (activeTab ? '• ' : '') + KIND_LABEL[kind];
+        app.makeButton(root.node, label, tabStart + idx * (tabW + gap), ph / 2 - 374, tabW, 60, function () {
           self.tab = kind;
           self.page = 0;
           self.picker = null;
           self.refreshConfig();
-        });
-        if (tb && tb.label) tb.label.fontSize = 11;
+        }, { fontSize: 20, lineHeight: 24, radius: 16, variant: activeTab ? 'tabOn' : 'tab', wrap: true });
       })(KINDS[t], t);
     }
 
@@ -673,45 +945,53 @@ System.register([], function (_export, _context) {
     if (this.page < 0) this.page = 0;
     var start = this.page * PAGE_SIZE;
     var visible = buildings.slice(start, start + PAGE_SIZE);
+    var cardW = innerW;
+    var cardH = 140;
+    var innerCardW = cardW - 24;
     if (!visible.length) {
-      app.makeLabel(root.node, 'Không có công trình', 14, new Color(180, 200, 230, 255), 0, 40, 330, 28);
+      app.makeLabel(root.node, 'Không có công trình', 24, new Color(190, 210, 235, 255), 0, 80, innerW - 40, 60, {
+        lineHeight: 30
+      });
     }
     for (var i = 0; i < visible.length; i++) {
       (function (b, index) {
         var e = self.getEntry(b, self.tab, true);
-        var product = self.getProduct(self.tab, b, e ? e.productId : '', self.api);
-        var y = 92 - index * 38;
-        var check = app.makeButton(root.node, (e && e.enabled ? '✓ ' : '☐ ') + self.buildingLabel(b, self.tab, start + index), -66, y, 200, 32, function () {
+        var cardY = ph / 2 - 482 - index * (cardH + 14);
+        var card = app.makeButton(root.node, '', 0, cardY, cardW, cardH, function () {}, {
+          variant: 'status', press: false, radius: 20, hideLabel: true
+        });
+        var enabled = !!(e && e.enabled);
+        var buildingBtn = app.makeButton(card.node, (enabled ? 'BẬT' : 'TẮT') + ' · ' + self.buildingLabel(b, self.tab, start + index), 0, 34, innerCardW, 62, function () {
           self.toggleEntry(b, self.tab);
-        });
-        if (check && check.label) check.label.fontSize = 13;
-        var item = app.makeButton(root.node, product ? shortName(self.productLabel(self.tab, product), 18) : 'CHỌN MÓN', 92, y, 120, 32, function () {
+        }, { fontSize: 22, lineHeight: 26, radius: 14, variant: enabled ? 'on' : 'default', wrap: true });
+        app.makeButton(card.node, self.entryDisplayLabel(b, self.tab, e), 0, -34, innerCardW, 58, function () {
           self.openPicker(b, self.tab);
-        });
-        if (item && item.label) item.label.fontSize = 11;
+        }, { fontSize: 21, lineHeight: 23, radius: 14, variant: 'secondary', wrap: true });
       })(visible[i], i);
     }
 
+    var pagerY = -346;
     if (pages > 1) {
-      var prev = app.makeButton(root.node, '‹', -100, -134, 50, 28, function () {
+      app.makeButton(root.node, '‹', -130, pagerY, 64, 64, function () {
         self.page = Math.max(0, self.page - 1);
         self.refreshConfig();
-      });
-      var next = app.makeButton(root.node, '›', 100, -134, 50, 28, function () {
+      }, { fontSize: 34, radius: 16, variant: 'secondary' });
+      app.makeButton(root.node, '›', 130, pagerY, 64, 64, function () {
         self.page = Math.min(pages - 1, self.page + 1);
         self.refreshConfig();
+      }, { fontSize: 34, radius: 16, variant: 'secondary' });
+      app.makeLabel(root.node, (this.page + 1) + '/' + pages, 24, new Color(180, 205, 235, 255), 0, pagerY, 160, 40, {
+        lineHeight: 30
       });
-      if (prev && prev.label) prev.label.fontSize = 18;
-      if (next && next.label) next.label.fontSize = 18;
-      app.makeLabel(root.node, (this.page + 1) + '/' + pages, 12, new Color(150, 185, 225, 255), 0, -134, 120, 24);
     }
 
-    app.makeLabel(root.node, shortName(this.status, 52), 12, new Color(190, 210, 235, 255), 0, -174, 330, 26);
-
-    var close = app.makeButton(root.node, 'ĐÓNG', 0, -274, 300, 46, function () {
-      self.closeConfig();
+    app.makeLabel(root.node, shortName(this.status, 90), 20, new Color(205, 220, 242, 255), 0, -424, pw - 70, 58, {
+      wrap: true, lineHeight: 25
     });
-    if (close && close.label) close.label.fontSize = 20;
+
+    app.makeButton(root.node, 'ĐÓNG', 0, -524, innerW, 68, function () {
+      self.closeConfig();
+    }, { fontSize: 26, radius: 18, variant: 'secondary' });
   };
 
   ProductionController.prototype.displayBuildingName = function (b) {
@@ -736,24 +1016,92 @@ System.register([], function (_export, _context) {
     clearNode(root.node);
     var self = this;
     var Color = this.engine.Color;
+    var pw = uiWidth(app);
+    var ph = uiHeight(app);
+    var innerW = pw - 40;
     this.drawHeader(root.node, 'CHỌN MÓN');
-    app.makeLabel(root.node, shortName(this.buildingLabel(b, picker.kind, 0), 30), 14, new Color(170, 205, 240, 255), 0, 254, 320, 26);
-    var products = this.getProducts(picker.kind, b, this.api);
-    var pages = Math.max(1, Math.ceil(products.length / PICKER_PAGE_SIZE));
+    app.makeLabel(root.node, this.buildingLabel(b, picker.kind, 0), 21, new Color(180, 215, 250, 255), 0, 456, pw - 80, 50, {
+      wrap: true, lineHeight: 24
+    });
+    var allProducts = this.getProducts(picker.kind, b, this.api);
+    var products = allProducts;
+    var pageSize = PICKER_PAGE_SIZE;
+    var hasFilters = picker.kind === KIND_EQUIP;
+    if (hasFilters) {
+      var eqTypes = this.getEquipTypes(this.api);
+      var filterValid = false;
+      for (var ft = 0; ft < eqTypes.length; ft++) {
+        if (eqTypes[ft].value === this.equipFilter) filterValid = true;
+      }
+      if (!filterValid) this.equipFilter = eqTypes[0] ? eqTypes[0].value : '';
+      if (this.equipFilter) {
+        products = allProducts.filter(function (p) { return p.category === self.equipFilter; });
+      }
+      pageSize = PICKER_EQUIP_PAGE_SIZE;
+      for (var ti = 0; ti < eqTypes.length && ti < 3; ti++) {
+        (function (type, index) {
+          var active = type.value === self.equipFilter;
+          app.makeButton(root.node, (active ? '• ' : '') + type.label, -210 + index * 210, 398, 200, 52, function () {
+            self.equipFilter = type.value;
+            picker.page = 0;
+            self.refreshPicker();
+          }, { fontSize: 19, lineHeight: 23, radius: 16, variant: active ? 'tabOn' : 'tab', wrap: true });
+        })(eqTypes[ti], ti);
+      }
+    }
+    var pages = Math.max(1, Math.ceil(products.length / pageSize));
     if (picker.page >= pages) picker.page = pages - 1;
     if (picker.page < 0) picker.page = 0;
-    var start = picker.page * PICKER_PAGE_SIZE;
-    var visible = products.slice(start, start + PICKER_PAGE_SIZE);
+    var start = picker.page * pageSize;
+    var visible = products.slice(start, start + pageSize);
     var entry = this.getEntry(b, picker.kind, true);
+    var priority = {};
+    var factoryBuildings = picker.kind === KIND_FACTORY ? this.getBuildings(KIND_FACTORY, this.api) : null;
+    if (picker.kind === KIND_FACTORY) {
+      var ordered = this.orderedEntryProducts(picker.kind, b, entry, this.api);
+      for (var oi = 0; oi < ordered.length; oi++) priority[String(ordered[oi].id)] = oi + 1;
+    }
+    var rowH = 92;
+    var rowGap = 14;
+    var rowTop = hasFilters ? 320 : 362;
     for (var i = 0; i < visible.length; i++) {
       (function (product, index) {
         var usable = self.canUseProduct(self.api, b, picker.kind, product);
-        var selected = entry && String(entry.productId) === String(product.id);
-        var text = (selected ? '✓ ' : '') + self.productLabel(picker.kind, product);
-        if (!usable) text += ' [khóa]';
-        var btn = app.makeButton(root.node, text, 0, 224 - index * 42, 330, 34, function () {
+        var selected = picker.kind === KIND_FACTORY ?
+          !!priority[String(product.id)] :
+          (entry && String(entry.productId) === String(product.id));
+        var mark = selected ? '✓ ' : '☐ ';
+        var text;
+        if (picker.kind === KIND_FACTORY) {
+          var stock = self.productStockInfo(self.api, b, product, factoryBuildings);
+          var meta = 'Kho: ' + self.stockText(stock);
+          if (!usable) meta += ' · KHÓA';
+          text = mark + (priority[String(product.id)] ? '[' + priority[String(product.id)] + '] ' : '') +
+            product.name + '\n' + meta;
+        } else {
+          var full = self.productLabel(picker.kind, product);
+          var parts = full.split(' · ');
+          var line1 = parts.shift();
+          var meta2 = parts.join(' · ');
+          if (!usable) meta2 = (meta2 ? meta2 + ' · ' : '') + 'KHÓA';
+          text = mark + line1 + (meta2 ? '\n' + meta2 : '');
+        }
+        app.makeButton(root.node, text, 0, rowTop - index * (rowH + rowGap), innerW, rowH, function () {
           if (!usable) {
             self.setStatus('Chưa mở khóa món này');
+            self.refreshPicker();
+            return;
+          }
+          if (picker.kind === KIND_FACTORY) {
+            var ids = self.entryProductIds(entry);
+            var at = ids.indexOf(String(product.id));
+            if (at >= 0) ids.splice(at, 1);
+            else ids.push(String(product.id));
+            ids = self.sortProductIds(picker.kind, b, ids, self.api);
+            self.setEntryProductIds(entry, ids);
+            entry.enabled = ids.length > 0;
+            self.saveConfig();
+            self.status = ids.length ? 'Đã chọn ' + ids.length + ' món' : 'Chưa chọn món';
             self.refreshPicker();
             return;
           }
@@ -763,36 +1111,46 @@ System.register([], function (_export, _context) {
           self.picker = null;
           self.setStatus('Đã chọn ' + product.name);
           self.refreshConfig();
-        });
-        if (btn && btn.label) btn.label.fontSize = 12;
+        }, { fontSize: 21, lineHeight: 24, radius: 16, variant: selected ? 'tabOn' : 'default', wrap: true });
       })(visible[i], i);
     }
     if (!visible.length) {
-      app.makeLabel(root.node, 'Không có món', 14, new Color(180, 200, 230, 255), 0, 60, 320, 28);
+      app.makeLabel(root.node, 'Không có món', 24, new Color(190, 210, 235, 255), 0, 160, innerW - 40, 60, {
+        lineHeight: 30
+      });
     }
+    var listBottom = rowTop - Math.max(1, visible.length) * (rowH + rowGap) + rowGap;
+    var pagerY = listBottom - 48;
     if (pages > 1) {
-      var prev = app.makeButton(root.node, '‹', -100, -150, 50, 28, function () {
+      app.makeButton(root.node, '‹', -130, pagerY, 64, 64, function () {
         picker.page = Math.max(0, picker.page - 1);
         self.refreshPicker();
-      });
-      var next = app.makeButton(root.node, '›', 100, -150, 50, 28, function () {
+      }, { fontSize: 34, radius: 16, variant: 'secondary' });
+      app.makeButton(root.node, '›', 130, pagerY, 64, 64, function () {
         picker.page = Math.min(pages - 1, picker.page + 1);
         self.refreshPicker();
+      }, { fontSize: 34, radius: 16, variant: 'secondary' });
+      app.makeLabel(root.node, (picker.page + 1) + '/' + pages, 24, new Color(180, 205, 235, 255), 0, pagerY, 160, 40, {
+        lineHeight: 30
       });
-      if (prev && prev.label) prev.label.fontSize = 18;
-      if (next && next.label) next.label.fontSize = 18;
-      app.makeLabel(root.node, (picker.page + 1) + '/' + pages, 12, new Color(150, 185, 225, 255), 0, -150, 120, 24);
     }
-    app.makeLabel(root.node, shortName(this.status, 52), 12, new Color(190, 210, 235, 255), 0, -190, 330, 26);
-    var back = app.makeButton(root.node, 'QUAY LẠI', 0, -274, 300, 46, function () {
+    app.makeLabel(root.node, shortName(this.status, 90), 20, new Color(205, 220, 242, 255), 0, -418, pw - 70, 58, {
+      wrap: true, lineHeight: 25
+    });
+    app.makeButton(root.node, picker.kind === KIND_FACTORY ? 'XONG' : 'QUAY LẠI', 0, -494, innerW, 68, function () {
       self.picker = null;
       self.refreshConfig();
-    });
-    if (back && back.label) back.label.fontSize = 20;
+    }, { fontSize: 26, radius: 18, variant: 'secondary' });
   };
 
   ProductionController.prototype.openPicker = function (b, kind) {
     this.picker = { buildingId: String(b.id), kind: kind, page: 0 };
+    if (kind === KIND_EQUIP) {
+      var entry = this.getEntry(b, kind, false);
+      var product = this.getProduct(kind, b, entry ? entry.productId : '', this.api);
+      var types = this.getEquipTypes(this.api);
+      this.equipFilter = product && product.category ? product.category : (types[0] ? types[0].value : '');
+    }
     this.status = 'Chọn món';
     this.refreshPicker();
   };
@@ -800,14 +1158,26 @@ System.register([], function (_export, _context) {
   ProductionController.prototype.toggleEntry = function (b, kind) {
     var e = this.getEntry(b, kind, true);
     if (!e) return;
-    if (!e.enabled && !e.productId) {
-      var p = this.firstUsableProduct(this.api, b, kind);
-      if (!p) {
-        this.setStatus('Không có món khả dụng');
-        this.refreshConfig();
-        return;
+    if (!e.enabled) {
+      if (kind === KIND_FACTORY) {
+        if (!this.entryProductIds(e).length) {
+          var fp = this.firstUsableProduct(this.api, b, kind);
+          if (!fp) {
+            this.setStatus('Không có món khả dụng');
+            this.refreshConfig();
+            return;
+          }
+          this.setEntryProductIds(e, [fp.id]);
+        }
+      } else if (!e.productId) {
+        var p = this.firstUsableProduct(this.api, b, kind);
+        if (!p) {
+          this.setStatus('Không có món khả dụng');
+          this.refreshConfig();
+          return;
+        }
+        e.productId = String(p.id);
       }
-      e.productId = String(p.id);
     }
     e.enabled = !e.enabled;
     this.saveConfig();
@@ -823,10 +1193,18 @@ System.register([], function (_export, _context) {
       var e = this.getEntry(b, this.tab, true);
       if (!e) continue;
       if (enable) {
-        var p = this.getProduct(this.tab, b, e.productId, this.api);
-        if (!p || !this.canUseProduct(this.api, b, this.tab, p)) p = this.firstUsableProduct(this.api, b, this.tab);
-        if (!p) continue;
-        e.productId = String(p.id);
+        if (this.tab === KIND_FACTORY) {
+          if (!this.entryProductIds(e).length) {
+            var fp = this.firstUsableProduct(this.api, b, this.tab);
+            if (!fp) continue;
+            this.setEntryProductIds(e, [fp.id]);
+          }
+        } else {
+          var p = this.getProduct(this.tab, b, e.productId, this.api);
+          if (!p || !this.canUseProduct(this.api, b, this.tab, p)) p = this.firstUsableProduct(this.api, b, this.tab);
+          if (!p) continue;
+          e.productId = String(p.id);
+        }
         e.enabled = true;
       } else {
         e.enabled = false;
@@ -868,7 +1246,18 @@ System.register([], function (_export, _context) {
       var kind = self.buildingKind(b, self.api);
       if (!kind) return;
       var e = self.getEntry(b, kind, false);
-      if (!e || !e.enabled || !e.productId) return;
+      if (!e || !e.enabled) return;
+      if (kind === KIND_FACTORY) {
+        var products = self.orderedEntryProducts(kind, b, e, self.api);
+        for (var pi = 0; pi < products.length; pi++) {
+          if (self.canUseProduct(self.api, b, kind, products[pi])) {
+            count++;
+            return;
+          }
+        }
+        return;
+      }
+      if (!e.productId) return;
       var p = self.getProduct(kind, b, e.productId, self.api);
       if (p && self.canUseProduct(self.api, b, kind, p)) count++;
     });
@@ -890,11 +1279,13 @@ System.register([], function (_export, _context) {
         return;
       }
       this.enabled = true;
+      this.startEquipLoop();
       if (this.config.sequential) this.startSeqLoop();
       this.setStatus('AUTO BẬT (' + ready + ')');
       this.tick();
     } else {
       this.enabled = false;
+      this.stopEquipLoop();
       this.stopSeqLoop();
       this.setStatus('AUTO TẮT');
     }
@@ -919,6 +1310,94 @@ System.register([], function (_export, _context) {
     if (this.seqTimer) {
       clearInterval(this.seqTimer);
       this.seqTimer = null;
+    }
+  };
+
+  ProductionController.prototype.startEquipLoop = function () {
+    if (this.equipTimer) return;
+    var self = this;
+    this.equipTimer = setInterval(function () {
+      try {
+        self.fastEquipTick();
+      } catch (e) {
+        log('equip tick error ' + e);
+      }
+    }, EQUIP_TICK_MS);
+  };
+
+  ProductionController.prototype.stopEquipLoop = function () {
+    if (this.equipTimer) {
+      clearInterval(this.equipTimer);
+      this.equipTimer = null;
+    }
+    this.equipBusy = false;
+    this.equipPending.clear();
+    this.equipPickAt = {};
+    this.equipStartAt = {};
+  };
+
+  ProductionController.prototype.collectReadyEquip = function (api, now) {
+    var self = this;
+    var serverNow = safe(function () { return api.bs.timer.getServerTime(); }, 0);
+    this.eachActive(api, function (kind, b, e) {
+      if (kind !== KIND_EQUIP) return;
+      if (self.officialActive(api, b, kind)) return;
+      var id = String(b.id);
+      if (!b.equipMaking) {
+        self.equipPending.delete(id);
+        return;
+      }
+      var finish = num(b.equipMaking.finishTime, 0);
+      if (serverNow + EQUIP_PICK_MARGIN_SEC < finish) return;
+      var pending = self.equipPending.get(id);
+      if (pending && num(pending.finishTime, 0) === finish && now - num(pending.at, 0) < EQUIP_PICK_RETRY_MS) return;
+      self.equipPending.set(id, { finishTime: finish, at: now });
+      var pick = api.newMsg('PickMadeEquipRequest', { buildingId: b.id });
+      self.equipPickAt[id] = now;
+      if (!self.send(api, pick, 'collect equip ' + b.id, function (resp) {
+        if (!resp || !resp.equipId) return;
+        self.equipPending.delete(id);
+        delete self.equipStartAt[id];
+        b.equipMaking = null;
+        log('equip picked ' + b.id + ' equipId=' + resp.equipId);
+        if (self.enabled) {
+          setTimeout(function () {
+            try {
+              self.fastEquipTick();
+            } catch (e) {
+              log('equip tick error: ' + e);
+            }
+          }, 0);
+        }
+      })) {
+        self.equipPending.delete(id);
+        return;
+      }
+      log('equip ready pick ' + b.id + ' finish=' + finish + ' server=' + serverNow);
+    });
+  };
+
+  ProductionController.prototype.startReadyEquip = function (api, now) {
+    var list = this.getBuildings(KIND_EQUIP, api);
+    for (var i = 0; i < list.length; i++) {
+      var b = list[i];
+      if (b.equipMaking) continue;
+      var e = this.getEntry(b, KIND_EQUIP, false);
+      if (!e || !e.enabled) continue;
+      if (this.startOne(api, b, e, now, [])) return true;
+    }
+    return false;
+  };
+
+  ProductionController.prototype.fastEquipTick = function () {
+    if (!this.enabled || this.equipBusy || !this.api || !this.app || this.app.appActive === false) return;
+    this.equipBusy = true;
+    try {
+      var now = Date.now();
+      this.collectReadyEquip(this.api, now);
+      if (!this.config.sequential) this.startReadyEquip(this.api, now);
+    } finally {
+      this.equipBusy = false;
     }
   };
 
@@ -1052,10 +1531,38 @@ System.register([], function (_export, _context) {
     return n;
   };
 
-  ProductionController.prototype.send = function (api, msg, label) {
+  ProductionController.prototype.productStockInfo = function (api, b, product, factoryBuildings) {
+    var buildings = Array.isArray(factoryBuildings) ? factoryBuildings : this.getBuildings(KIND_FACTORY, api);
+    var ready = product ? num(api.gameUtils.getAssetNum(product.id), 0) + this.countFinishedProduct(buildings, product.id) : 0;
+    var queued = product ? this.countQueuedProduct(buildings, product.id) : 0;
+    var max = this.maxProductStock(api);
+    return {
+      ready: ready,
+      queued: queued,
+      total: ready + queued,
+      max: max,
+      full: ready + queued >= max
+    };
+  };
+
+  ProductionController.prototype.stockText = function (info) {
+    if (!info) return '';
+    var text = String(info.ready);
+    if (info.max > 0 && info.max < 100000) text += '/' + info.max;
+    if (info.queued > 0) text += ' (+' + info.queued + ')';
+    return text;
+  };
+
+  ProductionController.prototype.send = function (api, msg, label, done) {
     try {
-      api.network.instance.sendMessage(msg, function () {
+      api.network.instance.sendMessage(msg, function (resp) {
         log('response ' + label);
+        if (!done) return;
+        try {
+          done(resp);
+        } catch (e) {
+          log('response error ' + label + ': ' + e);
+        }
       });
       return true;
     } catch (e) {
@@ -1065,36 +1572,67 @@ System.register([], function (_export, _context) {
   };
 
   ProductionController.prototype.startOne = function (api, b, entry, now, factoryBuildings) {
+    var self = this;
     if (!b || !entry || !entry.enabled) return false;
     var kind = entry.kind;
     if (!this.matchesKind(b, kind, api)) return false;
     if (this.officialActive(api, b, kind)) return false;
-    var product = this.getProduct(kind, b, entry.productId, api);
-    if (!product || !this.canUseProduct(api, b, kind, product)) return false;
+    var product = null;
+    if (kind !== KIND_FACTORY) {
+      product = this.getProduct(kind, b, entry.productId, api);
+      if (!product || !this.canUseProduct(api, b, kind, product)) return false;
+    }
     var last = num(this.startCooldown[String(b.id)], 0);
     if (now - last < this.intervalMs()) return false;
 
     if (kind === KIND_FACTORY) {
       if (!b.factory) return false;
+      var list = Array.isArray(factoryBuildings) ? factoryBuildings : this.getBuildings(KIND_FACTORY, api);
       var queueMax = num(safe(function () { return api.factoryUtil.param('制造位上限'); }, 6), 6) || 6;
       var qLen = b.factory.factoryQ ? b.factory.factoryQ.length : 0;
-      if (qLen + this.pendingQueueCount(b.id) >= queueMax) return false;
-      var maxStock = this.maxProductStock(api);
-      var stock = num(api.gameUtils.getAssetNum(product.id), 0) + this.countFinishedProduct(factoryBuildings, product.id);
-      if (stock + this.countQueuedProduct(factoryBuildings, product.id) >= maxStock) return false;
-      if (!this.isAssetsEnoughWithPending(api, product.cost)) return false;
-      var factoryMsg = api.newMsg('StartFactoryProduceRequest', {
-        buildingId: b.id,
-        productId: product.id
-      });
-      this.addPending(b.id, product.id, product.cost, qLen, now);
-      if (!this.send(api, factoryMsg, 'factory ' + b.id)) {
-        this.removeLastPending(b.id);
+      if (qLen + this.pendingQueueCount(b.id) >= queueMax) {
+        this.lastFactoryReason = 'queue';
         return false;
       }
-      this.startCooldown[String(b.id)] = now;
-      log('start factory ' + b.id + ' -> ' + product.id);
-      return true;
+      var candidates = this.orderedEntryProducts(kind, b, entry, api);
+      if (!candidates.length) {
+        this.lastFactoryReason = 'empty';
+        return false;
+      }
+      var sawFull = false;
+      var sawCost = false;
+      var sawLocked = false;
+      for (var ci = 0; ci < candidates.length; ci++) {
+        var candidate = candidates[ci];
+        if (!this.canUseProduct(api, b, kind, candidate)) {
+          sawLocked = true;
+          continue;
+        }
+        if (this.productStockInfo(api, b, candidate, list).full) {
+          sawFull = true;
+          continue;
+        }
+        if (!this.isAssetsEnoughWithPending(api, candidate.cost)) {
+          sawCost = true;
+          continue;
+        }
+        var factoryMsg = api.newMsg('StartFactoryProduceRequest', {
+          buildingId: b.id,
+          productId: candidate.id
+        });
+        this.addPending(b.id, candidate.id, candidate.cost, qLen, now);
+        if (!this.send(api, factoryMsg, 'factory ' + b.id)) {
+          this.removeLastPending(b.id);
+          this.lastFactoryReason = 'send';
+          return false;
+        }
+        this.startCooldown[String(b.id)] = now;
+        this.lastFactoryReason = '';
+        log('start factory ' + b.id + ' -> ' + candidate.id + ' [' + (ci + 1) + '/' + candidates.length + ']');
+        return true;
+      }
+      this.lastFactoryReason = sawCost ? 'cost' : (sawFull ? 'full' : (sawLocked ? 'locked' : 'cost'));
+      return false;
     }
 
     if (kind === KIND_FARM) {
@@ -1120,6 +1658,9 @@ System.register([], function (_export, _context) {
 
     if (kind === KIND_EQUIP) {
       if (b.equipMaking) return false;
+      var equipId = String(b.id);
+      var guardAt = num(this.equipStartAt[equipId], 0);
+      if (guardAt > 0 && now - guardAt < EQUIP_START_GUARD_MS) return false;
       if (this.pendingQueueCount(b.id) > 0) return false;
       if (!this.isAssetsEnoughWithPending(api, product.cost)) return false;
       var equipMsg = api.newMsg('MakeEquipRequest', {
@@ -1128,12 +1669,17 @@ System.register([], function (_export, _context) {
         universal: false
       });
       this.addPending(b.id, product.id, product.cost, 0, now);
-      if (!this.send(api, equipMsg, 'equip ' + b.id)) {
+      this.equipStartAt[equipId] = now;
+      if (!this.send(api, equipMsg, 'equip ' + b.id, function () {
+        self.removeLastPending(equipId);
+      })) {
         this.removeLastPending(b.id);
         return false;
       }
       this.startCooldown[String(b.id)] = now;
-      log('make equip ' + b.id + ' -> ' + product.id);
+      var gap = this.equipPickAt[String(b.id)] ? now - this.equipPickAt[String(b.id)] : null;
+      delete this.equipPickAt[String(b.id)];
+      log('make equip ' + b.id + ' -> ' + product.id + (gap == null ? '' : ' gap=' + gap + 'ms'));
       return true;
     }
 
@@ -1206,11 +1752,6 @@ System.register([], function (_export, _context) {
       } else if (kind === KIND_FARM) {
         var ripe = b.isRiped ? b.isRiped() : !!(b.farm && b.farm.productId && b.farm.ripeTime < serverNow);
         if (ripe) harvest.push(b.id);
-      } else if (kind === KIND_EQUIP) {
-        if (b.equipMaking && serverNow >= num(b.equipMaking.finishTime, 0)) {
-          var pick = api.newMsg('PickMadeEquipRequest', { buildingId: b.id });
-          self.send(api, pick, 'collect equip ' + b.id);
-        }
       } else if (kind === KIND_PET) {
         if (b.petBreed && b.petBreed.maturePets && b.petBreed.maturePets.length) petMature = true;
       }
@@ -1246,6 +1787,7 @@ System.register([], function (_export, _context) {
       }
       var now = Date.now();
       self.prunePending(api, now);
+      self.collectReadyEquip(api, now);
       self.collectSelected(api, now);
       if (self.config.sequential) return;
       var list = self.getBuildings(KIND_FACTORY, api);
@@ -1253,6 +1795,7 @@ System.register([], function (_export, _context) {
       self.eachActive(api, function (kind, b, e) {
         entries.push({ b: b, e: e });
       });
+      self.lastFactoryReason = '';
       var started = 0;
       for (var i = 0; i < entries.length; i++) {
         if (self.startOne(api, entries[i].b, entries[i].e, now, list)) started++;
@@ -1260,7 +1803,7 @@ System.register([], function (_export, _context) {
       if (started > 0) {
         self.setStatus('Đã gửi ' + started + ' sản xuất');
       } else {
-        self.setStatus('Chờ tài nguyên/kho');
+        self.setStatus(self.waitStatus());
       }
     }).catch(function (e) {
       self.setStatus('Lỗi API: ' + e);
@@ -1290,6 +1833,7 @@ System.register([], function (_export, _context) {
       }
       var factoryList = self.getBuildings(KIND_FACTORY, api);
       var start = self.seqIndex % active.length;
+      self.lastFactoryReason = '';
       for (var k = 0; k < active.length; k++) {
         var idx = (start + k) % active.length;
         if (self.startOne(api, active[idx].b, active[idx].e, now, factoryList)) {
@@ -1298,7 +1842,7 @@ System.register([], function (_export, _context) {
           return;
         }
       }
-      self.setStatus('Lần lượt: chờ tài nguyên/kho');
+      self.setStatus('Lần lượt: ' + self.waitStatus());
     }).catch(function (e) {
       self.setStatus('Lỗi API: ' + e);
     }).then(function () {

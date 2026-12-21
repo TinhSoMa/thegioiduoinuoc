@@ -1,6 +1,45 @@
 # DualCombine / Hợp Nhất — logic runtime 1.4.6.26
 
-## Trạng thái tài liệu
+## Cập nhật 2026-12-19: multi-level graph + official auto gate
+
+- Nguồn canonical hiện tại: `reverse/1.2.4/qol/qol_dualcombine.js`, 37,168 bytes,
+  SHA256 `D33240AA38151D8AB8E739F95D4245647EA4E5925C9A2F1763D15C394F7DFC06`;
+  `node --check` pass; đã deploy lại bản sạch lên thiết bị sau live test.
+- Graph đa cấp:
+  - Node là piece id; cạnh `nextId` cho piece thường; producer (`cfg.type === '生产器'` hoặc có output thật)
+    có cạnh tới từng output `piece` lấy từ `produceLibEntries(id)`, kèm `weight`.
+  - `塑料4` không phải producer (orphan output không có `ProduceCfg`); chỉ `塑料5/6` trở lên mới có output.
+  - `buildGraph` bỏ cạnh merge có source là producer, nên không bao giờ ghép hai producer;
+    `玻璃4 → 玻璃5` vẫn hợp lệ vì `玻璃4` là piece thường.
+  - Route chuẩn: `塑料* → 玻璃1/2 → 玻璃2..5 → 玻璃5 (Máy Lọc Nước Biển) → 水1..4 (Nước Soda)`.
+  - `findMerge(cells, orders, getPiece, nowSec, producible)` dùng `buildNeed` + `findRouteFrom`
+    để ưu tiên cặp ghép gần demand hơn (`nextId` depth), xét cả demand đa cấp; vẫn giữ cleanup và
+    tương thích signature 4 tham số. Route của mỗi `nextId` được cache trong một lần gọi `findMerge`.
+  - `findProducer` dùng route từ output tới demand; score = `prob × 2^-routeDepth × shortage × priority`,
+    nên chọn `玻璃5` thay vì `塑料6` khi demand là `水4`. `shouldStopForNoStamina` dùng cùng graph.
+- Official auto gate:
+  - Gate là client-side: `_refreshSettingPanel` chọn index 0 khi có `MONTH_CARD_NORMAL`, index 1 khi không;
+    `_loadAutoSetting` kiểm tra cả thẻ tháng và `finishOrderCount >= 20`.
+  - Sau 20 s kể từ install, QoL patch `DualCombineView._refreshSettingPanel` để luôn chọn index 0,
+    và thay `DualCombineModel._loadAutoSetting/_saveAutoSetting` bằng cookie `QOL_DC_OFFICIAL_AUTO_V1`,
+    vẫn giữ gate tiến trình `finishOrderCount >= 20`; log `official auto gate unlocked`.
+  - Live-verified: gear chính thức `(55,1635)` mở panel có 2 switch auto dù tài khoản không có thẻ tháng.
+  - Chưa chạy thực tế một request auto chính thức để xác nhận server chấp nhận; `_autoCombineTick`
+    chính thức chỉ ghép mảnh giống nhau và submit đơn đã đủ, không sản xuất đa cấp.
+- Test và live runtime:
+  - `C:\Users\congt\AppData\Local\Temp\opencode\test_dualcombine_multilevel_v1.js`: 49/49 pass,
+    gồm route `玻璃1→水4` depth 8, `水1→水4` depth 3, producer filtering (kể cả orphan `塑料4`),
+    multi-level merge/producer selection, stop check và official cookie/progression patch.
+  - Live LDPlayer: `[QOL-DC] installed` + `official auto gate unlocked`; QoL auto bật trong scene
+    sinh `鱼皮5` và merge liên tục, không crash, dừng sạch bằng `auto off (NO_STAMINA)`.
+  - Live test không chạm route `水4` vì các đơn cá cũ tiêu hết 16 stamina trước; nhánh sâu `玻璃→水`
+    mới được mock-test. Bản test tạm `/sdcard/Download/qol_dualcombine_live_test.js` đã được thay
+    bằng canonical sạch; backup trước thay đổi
+    `/sdcard/Download/qol_dualcombine_before_multilevel_20261219.js`.
+  - Tutorial lần đầu mở DualCombine có `_isGuiding=true`, `_guideStep={"type":3,"talkIdList":[24801]}`;
+    QoL canonical chủ động pause `GUIDE`, build test chỉ bỏ qua trong bộ nhớ.
+
+## Trạng thái tài liệu (lịch sử 2026-12-08)
 
 - Ngày kiểm tra: 2026-12-08.
 - Nguồn thực tế: app official `kangame` + hot-update `1.4.6.26` trên LDPlayer `emulator-5554`.

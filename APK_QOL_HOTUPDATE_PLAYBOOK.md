@@ -414,7 +414,7 @@ Mở PowerShell 7 tại thư mục repo. Với keystore do bạn quản lý, scr
 
 ```powershell
 pwsh -NoProfile -File ".\reverse\tools\build_qol_apk.ps1" `
-  -BaseApk "apk\TheGioiNuocSinhTon_1.2.4_QOL_universal_longterm.apk" `
+  -BaseApk "C:\Users\congt\AppData\Local\Temp\opencode\tgdn_longterm\TheGioiNuocSinhTon_1.2.4_QOL_universal_longterm.apk" `
   -OutputApk "apk\TheGioiNuocSinhTon_1.2.4_QOL_universal_manual.apk" `
   -ToolsDir "apk\.local-build-tools\android-37.0" `
   -KeyStorePath "D:\keys\qol-local-signing.p12" `
@@ -423,11 +423,13 @@ pwsh -NoProfile -File ".\reverse\tools\build_qol_apk.ps1" `
 
 `-OutputApk` phải là tên file chưa tồn tại; chọn tên mới cho mỗi lần build. Có thể bỏ `-OutputApk` để script tự tạo tên có timestamp.
 
+`apk/TheGioiNuocSinhTon_1.2.4_QOL_universal_longterm.apk` không còn ở thư mục `apk/` trong workspace hiện tại. Bản nền update-enabled còn lại được tìm thấy trong thư mục tạm ở đường dẫn trên. Nếu đường dẫn này không còn tồn tại ở session/máy khác, truyền `-BaseApk` trỏ tới một bản nền update-enabled tương đương; không dùng trực tiếp `.apks` split bundle làm đầu vào script.
+
 Bản được tạo trong workspace ngày 2026-12-12 dùng keystore cá nhân tại `D:\tmp\tgdn_qol_signing_20261212\qol-local-signing.p12`. Mật khẩu ngẫu nhiên của keystore được bảo vệ bằng Windows DPAPI tại `D:\tmp\tgdn_qol_signing_20261212\qol-signing-pass.dpapi`. Để build lại bằng đúng certificate trên cùng tài khoản Windows, chạy:
 
 ```powershell
 pwsh -NoProfile -File ".\reverse\tools\build_qol_apk.ps1" `
-  -BaseApk "apk\TheGioiNuocSinhTon_1.2.4_QOL_universal_longterm.apk" `
+  -BaseApk "C:\Users\congt\AppData\Local\Temp\opencode\tgdn_longterm\TheGioiNuocSinhTon_1.2.4_QOL_universal_longterm.apk" `
   -OutputApk "apk\TheGioiNuocSinhTon_1.2.4_QOL_universal_rebuild.apk" `
   -ToolsDir "apk\.local-build-tools\android-37.0" `
   -KeyStorePath "D:\tmp\tgdn_qol_signing_20261212\qol-local-signing.p12" `
@@ -437,15 +439,27 @@ pwsh -NoProfile -File ".\reverse\tools\build_qol_apk.ps1" `
 
 DPAPI file chỉ giải mã được bằng cùng tài khoản Windows trên máy này. Để chuyển build sang máy khác, tạo keystore mới hoặc chuyển keystore và mật khẩu qua phương thức bảo mật do người dùng quản lý; không commit keystore hay file DPAPI.
 
-### 12.5. Bản build ngày 2026-12-12
+### 12.5. Bản build ngày 2026-12-16
 
-- APK: `apk/TheGioiNuocSinhTon_1.2.4_QOL_universal_20261212.apk`
-- Kích thước: `929,920,374 B`.
-- SHA256 APK: `D129B89DF59F73DC4474A887F362CDC33C5E393E9C96784F277DB7F201308CFE`.
+- APK: `apk/TheGioiNuocSinhTon_1.2.4_QOL_universal_20261216.apk`
+- APK nền: `C:\Users\congt\AppData\Local\Temp\opencode\tgdn_longterm\TheGioiNuocSinhTon_1.2.4_QOL_universal_longterm.apk` (`929,830,061 B`).
+- Kích thước đầu ra: `929,928,566 B`.
+- SHA256 APK: `C1FD61053C67B2D4B868B53D66C5C6203DF349E510DD9A1FEE8984FD9A47E0E7`.
 - Certificate DN: `CN=QOL, OU=Local, O=QoL, C=VN`.
 - Certificate SHA256: `702F74B582824AFE5CB1911670E0D0F600B0565A5302E0D7D170738ED8965522`.
 - `assets/assets/main/index.js` stock SHA256: `093DCA8FDAFA604BD146CEB4E68D61549E986285FFFB5FC1692768E68365FC8E`.
 - `application.js` nguồn SHA256: `8CFD099DE9C81A696497A73F3C291D363BF8C8A477281087873E4E8BF1DDEABA`.
-- Đã xác minh chữ ký v2/v3, zip alignment và hash của sáu entry QoL cùng stock `index.js`. Bản này chưa được cài hoặc runtime-test.
+- `qol_production.js` nguồn SHA256: `19D3322EE96CB0DE885FF17E9FBA4CC9A5CEFEB25835140F83B1615DFCE41B6F`.
+- Đã chạy `reverse/tools/build_qol_apk.ps1`; script xác minh chữ ký v2/v3, zip alignment và hash của sáu entry QoL. Stock `index.js` cùng hai manifest được giữ nguyên. Bản này chưa được cài hoặc runtime-test.
 - Đây là APK ký bằng certificate mới. Không cài đè lên app official hoặc bản QoL ký bằng certificate khác; giữ cách dùng app official + root hot-update nếu cần bảo toàn đăng nhập.
 - APK nằm dưới `apk/`; quy tắc ignore của Git có thể đã bị thay đổi. Không `git add apk/` toàn bộ vì thư mục có thể chứa APK lớn, công cụ build, keystore tạm và tệp nhạy cảm.
+
+### 12.6. Bản build ngày 2026-12-19
+
+- APK: `apk/TheGioiNuocSinhTon_1.2.4_QOL_universal_20261219.apk`
+- APK nền: `C:\Users\congt\AppData\Local\Temp\opencode\tgdn_longterm\TheGioiNuocSinhTon_1.2.4_QOL_universal_longterm.apk`.
+- Kích thước đầu ra: `929,932,662 B`.
+- SHA256 APK: `EF0ABE3D23F463B71D57473B2FB66820E1CE06023987ED0D0735774FA4710558`.
+- Certificate SHA256: `702F74B582824AFE5CB1911670E0D0F600B0565A5302E0D7D170738ED8965522` (cùng khóa `CN=QOL` đã ghi ở mục 12.5).
+- Nguồn mới đóng gói gồm `application.js` `9618B4E24AB25508EF88CC800D6D2ADF14CAD02D77F3D2B4A036CD2276A997BE`, `qol_citywar.js` `4D35A91D1D5A84E85DA208054DB98E33F3A77E72B9D35D5F4CB41FE02D0F9FB0`, `qol_dualcombine.js` `C1CCFDCE00201F162BFA090E10F7ED80CBE5D08281AA0AB9DDC927AD0DD931FB`, `qol_production.js` `09BA1B33258F622BD78D7313F9090BAF5037F7BDAF8CDF8952A65EDB2E90AC12`, `qol_pirate.js` `F83EAD1E31DF049943324E4D89A3AE9422793485A5057CD3D00B1B6395E5094D`, `qol_radar.js` `0CD58E3C2E7F8565341B53A02F098A984232257C4B84A40F58DB39715C81C789`.
+- Chạy bằng `reverse/tools/build_qol_apk.ps1`; script xác minh chữ ký v2/v3, zip alignment, hash sáu entry QoL, stock `index.js` và manifest. Chưa cài hoặc runtime-test APK này.
