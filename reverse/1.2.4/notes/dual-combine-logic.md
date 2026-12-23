@@ -1,8 +1,43 @@
 # DualCombine / Hợp Nhất — logic runtime 1.4.6.26
 
+## Cập nhật 2026-12-21: chế độ đơn đích (target order)
+
+- Nguồn canonical hiện tại: `reverse/1.2.4/qol/qol_dualcombine.js`, 50.055 bytes,
+  SHA256 `3EFF70AC3EEB45F73260874151593A81B20677EDEBCAE8AC3E1B25B5EDF92D60`;
+  `node --check` pass; đã deploy và relaunch kiểm tra trên LDPlayer.
+- Hành vi:
+  - Chọn đơn bằng tap trực tiếp thẻ đơn official (`DualCombineTopItem`), session-only,
+    không lưu config; tap lại khi AUTO đang tắt để bỏ chọn.
+  - Badge `QOL_DC_TARGET_BADGE` và nhãn menu `· ĐƠN #id`/`· XONG #id`.
+  - Bật `AUTO GHÉP` sẽ khóa `activeTarget`; `scopeOrdersForTarget` chỉ giữ đơn đích
+    trong `model.orders`. Tap đơn khác khi đang bật bị bỏ qua
+    (`target change ignored (auto on)`).
+  - Submit đơn đích thành công dừng ngay `auto off (TARGET_DONE)` và ghi `doneOrderId`;
+    đơn đích biến mất/hết hạn trước submit dừng `auto off (TARGET_GONE)`, không fallback
+    sang đơn khác. `NO_STAMINA` hoặc tắt tay giữ lại `selectedTarget`.
+  - Không thay đổi tốc độ ghép/sản xuất: `TICK_MS=100`, `MERGE_GAP_MS=0`,
+    `PRODUCE_MIN_GAP_MS=100`, `PRODUCE_RESPONSE_GAP_MS=0`, `PRODUCE_CD_MARGIN_MS=50`;
+    không sửa `findMerge`/`findProducer`/`doMerge`/`doProduce`.
+- Kỹ thuật UI: patch `DualCombineTopItem` sau 20 s; tìm top item đệ quy trong
+  `view._lst_top` (`collectTopListNodes`, depth 8) vì node là FairyGUI `GComponent`
+  không có `cc.UITransform` dùng được; badge tạo bằng `controller.engine`; touch threshold
+  24 px; bỏ qua `_btn_finish`/`_btn_reward` và chest.
+- Test: `test_dualcombine_target_v1.js` 65/65 pass; `test_dualcombine_multilevel_v1.js`
+  49/49 pass.
+- Live 2026-12-21: chọn thẻ `#1309`, badge active, menu hiển thị
+  `AUTO GHÉP: TẮT · ĐƠN #1309`; người dùng đã tự test và xác nhận chọn đơn + hoàn thành
+  đơn đích thành công. Lần auto thử trên LDPlayer của QoL gặp `ResendFailed` /
+  `ProtoClient stopped` (rớt kết nối server, không phải lỗi logic target).
+- Deploy/backup: canonical 50.055 bytes hash `3EFF70AC...` đã khôi phục trên device
+  (owner `10088:10088`, mode `600`, SELinux `app_data_file:s0:c88,c256,c512,c768`);
+  relaunch log `[QOL-DC] installed`, `target selection patch ready`,
+  `official auto gate unlocked`, login success; mọi AUTO tắt.
+  Backup trước task `/sdcard/Download/qol_dualcombine_before_target_20261221.js`;
+  backup final `/sdcard/Download/qol_dualcombine_target_final_20261221.js`.
+
 ## Cập nhật 2026-12-19: multi-level graph + official auto gate
 
-- Nguồn canonical hiện tại: `reverse/1.2.4/qol/qol_dualcombine.js`, 37,168 bytes,
+- Nguồn canonical tại thời điểm 2026-12-19: `reverse/1.2.4/qol/qol_dualcombine.js`, 37,168 bytes,
   SHA256 `D33240AA38151D8AB8E739F95D4245647EA4E5925C9A2F1763D15C394F7DFC06`;
   `node --check` pass; đã deploy lại bản sạch lên thiết bị sau live test.
 - Graph đa cấp:
@@ -444,7 +479,8 @@ Shape một cell:
   `application.js` canonical và xoá log trên device.
 - Kiểm tra QoL canonical sau khi xong:
   `sha256sum /data/data/com.thegioinuoc.vn/files/gx_game_hotupdate/application.js`
-  phải trả `437702c0...d2d5a6bc4`; `qol_dualcombine.js` phải trả `ba7ac992...0a359b4`.
+  phải trả `9618b4e24ab25508ef88cc800d6d2adf14cad02d77d3b2b4a036cd2276a997be`;
+  `qol_dualcombine.js` phải trả `3eff70ac3eeb45f73260874151593a81b20677edebcae8ac3e1b25b5edf92d60`.
 
 ## 15. Nguồn tham chiếu
 

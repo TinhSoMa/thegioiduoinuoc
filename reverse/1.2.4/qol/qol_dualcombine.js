@@ -125,6 +125,42 @@ System.register([], function (_export, _context) {
     return isNaN(n) ? 0 : n;
   }
 
+  function orderTarget(order) {
+    if (!order) return null;
+    var oid = order.orderId;
+    var id = oid !== undefined && oid !== null && oid !== '' ? String(oid) : '';
+    var slot = Number(order.slot);
+    if (!id && (!isFinite(slot) || slot <= 0)) return null;
+    return { orderId: id, slot: isFinite(slot) ? slot : 0 };
+  }
+
+  function targetLabel(target) {
+    if (!target) return '';
+    return target.orderId ? '#' + target.orderId : 'slot ' + target.slot;
+  }
+
+  function sameTarget(a, b) {
+    if (!a || !b) return false;
+    if (a.orderId && b.orderId) return String(a.orderId) === String(b.orderId);
+    return Number(a.slot) === Number(b.slot);
+  }
+
+  function matchesTarget(order, target) {
+    return sameTarget(orderTarget(order), target);
+  }
+
+  function scopeOrdersForTarget(orders, target, nowSec) {
+    var list = orders || [];
+    if (!target) return { orders: list, targetOrder: null, gone: false };
+    for (var i = 0; i < list.length; i++) {
+      var order = list[i];
+      if (!order || !matchesTarget(order, target)) continue;
+      if (isOrderActive(order, nowSec)) return { orders: [order], targetOrder: order, gone: false };
+      break;
+    }
+    return { orders: [], targetOrder: null, gone: true };
+  }
+
   function compareOrders(a, b) {
     var al = isLimitedOrder(a);
     var bl = isLimitedOrder(b);
@@ -688,6 +724,101 @@ System.register([], function (_export, _context) {
     setTimeout(tryPatch, OFFICIAL_PATCH_DELAY_MS);
   }
 
+  var targetSelectionPatchStarted = false;
+
+  function patchTopItemSelection(controller, topItemMod) {
+    var topItemClass = topItemMod && topItemMod.DualCombineTopItem;
+    var proto = topItemClass && topItemClass.prototype;
+    if (!proto) throw new Error('missing DualCombineTopItem module');
+    controller.topItemClass = topItemClass;
+    if (!proto.__qolTargetSelectionPatched) {
+      proto.__qolTargetSelectionPatched = true;
+      var originalBind = proto.bind;
+      if (typeof originalBind === 'function') {
+        proto.bind = function () {
+          var result = originalBind.apply(this, arguments);
+          try {
+            controller.decorateTopItem(this);
+          } catch (e) {
+          }
+          return result;
+        };
+      }
+      var originalRefreshItem = proto.refreshItem;
+      if (typeof originalRefreshItem === 'function') {
+        proto.refreshItem = function () {
+          var result = originalRefreshItem.apply(this, arguments);
+          try {
+            controller.decorateTopItem(this);
+          } catch (e) {
+          }
+          return result;
+        };
+      }
+    }
+    controller.topItemPatched = true;
+  }
+
+  function startTargetSelectionPatch(controller) {
+    if (targetSelectionPatchStarted) return;
+    targetSelectionPatchStarted = true;
+    function tryPatch() {
+      System.import('chunks:///_virtual/DualCombineTopItem.ts').then(function (mod) {
+        patchTopItemSelection(controller, mod);
+        log('target selection patch ready');
+      }).catch(function (e) {
+        log('target selection patch retry ' + e);
+        setTimeout(tryPatch, OFFICIAL_PATCH_RETRY_MS);
+      });
+    }
+    setTimeout(tryPatch, OFFICIAL_PATCH_DELAY_MS);
+  }
+
+  function touchPoint(ev) {
+    try {
+      if (ev && typeof ev.getUILocation === 'function') {
+        var p = ev.getUILocation();
+        if (p) return { x: p.x, y: p.y };
+      }
+    } catch (e) {
+    }
+    try {
+      if (ev && typeof ev.getLocation === 'function') {
+        var q = ev.getLocation();
+        if (q) return { x: q.x, y: q.y };
+      }
+    } catch (e) {
+    }
+    return null;
+  }
+
+  function isNodeUnder(node, ancestor) {
+    var n = node;
+    while (n) {
+      if (n === ancestor) return true;
+      n = n.parent;
+    }
+    return false;
+  }
+
+  function collectTopListNodes(node, out, depth) {
+    if (!node || depth > 8) return;
+    out.push(node);
+    var children = node.children || [];
+    for (var i = 0; i < children.length; i++) {
+      collectTopListNodes(children[i], out, depth + 1);
+    }
+  }
+
+  function topListNodes(view) {
+    var list = view && view._lst_top;
+    if (!list) return [];
+    var root = list.node || list;
+    var out = [];
+    collectTopListNodes(root, out, 0);
+    return out;
+  }
+
   function restoreViewRequest(view) {
     try {
       if (!view || view.isDisposed) return;
@@ -714,6 +845,15 @@ System.register([], function (_export, _context) {
     this.actionCount = 0;
     this.lastError = '';
     this.pauseReason = '';
+    this.selectedTarget = null;
+    this.activeTarget = null;
+    this.doneOrderId = '';
+    this.topItemClass = null;
+    this.topItemPatched = false;
+    this.selectionApi = null;
+    this.selectionApiLoading = false;
+    this.selectionApiRetryAt = 0;
+    this.nextTargetUiAt = 0;
   }
 
   DualCombineController.prototype.start = function () {
@@ -722,6 +862,7 @@ System.register([], function (_export, _context) {
     this.tickTimer = setInterval(function () {
       try {
         self.attachMenuButton();
+        self.maintainTargetUi();
         self.tick();
       } catch (e) {
         self.lastError = String(e);
@@ -747,6 +888,9 @@ System.register([], function (_export, _context) {
   DualCombineController.prototype.menuLabel = function () {
     var state = this.enabled ? 'BẬT' : 'TẮT';
     if (this.enabled && this.pauseReason) state += ' (' + this.pauseReason + ')';
+    var target = this.activeTarget || this.selectedTarget;
+    if (target) state += ' · ĐƠN ' + targetLabel(target);
+    else if (this.doneOrderId) state += ' · XONG ' + this.doneOrderId;
     return 'AUTO GHÉP: ' + state;
   };
 
@@ -777,6 +921,208 @@ System.register([], function (_export, _context) {
     }
   };
 
+  DualCombineController.prototype.findTopItemComponent = function (node) {
+    if (!node) return null;
+    if (node.__qolDcTopItem) return node.__qolDcTopItem;
+    try {
+      if (this.topItemClass && typeof node.getComponent === 'function') {
+        var c = node.getComponent(this.topItemClass);
+        if (c) return c;
+      }
+    } catch (e) {
+    }
+    try {
+      if (typeof node.getComponent === 'function') {
+        var c2 = node.getComponent('DualCombineTopItem');
+        if (c2) return c2;
+      }
+    } catch (e) {
+    }
+    var comps = node._components || [];
+    for (var i = 0; i < comps.length; i++) {
+      if (comps[i] && comps[i]._btn_finish) return comps[i];
+    }
+    return null;
+  };
+
+  DualCombineController.prototype.isTouchOnItemButton = function (target, comp) {
+    if (!target || !comp) return false;
+    var buttons = [comp._btn_finish, comp._btn_reward];
+    for (var i = 0; i < buttons.length; i++) {
+      var btn = buttons[i];
+      if (btn && btn.node && isNodeUnder(target, btn.node)) return true;
+    }
+    return false;
+  };
+
+  DualCombineController.prototype.attachTopItemTouch = function (comp) {
+    var node = comp && comp.node;
+    if (!node) return;
+    node.__qolDcTopItem = comp;
+    if (node.__qolDcTargetBound) return;
+    var engine = this.engine;
+    if (!engine || !engine.Node || !engine.Node.EventType) return;
+    node.__qolDcTargetBound = true;
+    var self = this;
+    try {
+      node.on(engine.Node.EventType.TOUCH_START, function (ev) {
+        this.__qolDcTouchStart = touchPoint(ev);
+      }, node);
+      node.on(engine.Node.EventType.TOUCH_CANCEL, function () {
+        this.__qolDcTouchStart = null;
+      }, node);
+      node.on(engine.Node.EventType.TOUCH_END, function (ev) {
+        var start = this.__qolDcTouchStart;
+        this.__qolDcTouchStart = null;
+        var end = touchPoint(ev);
+        if (start && end) {
+          var dx = end.x - start.x;
+          var dy = end.y - start.y;
+          if (dx * dx + dy * dy > 24 * 24) return;
+        }
+        var current = this.__qolDcTopItem;
+        if (!current) return;
+        var target = ev && (ev.target || ev.currentTarget);
+        if (self.isTouchOnItemButton(target, current)) return;
+        self.selectTargetFromItem(current);
+      }, node);
+    } catch (e) {
+      node.__qolDcTargetBound = false;
+      log('target touch bind error ' + e);
+    }
+  };
+
+  DualCombineController.prototype.refreshTopItemBadge = function (comp) {
+    var node = comp && comp.node;
+    if (!node) return;
+    var data = safe(function () {
+      return comp.itemData;
+    }, null) || safe(function () {
+      return comp._data;
+    }, null);
+    var order = data && (data.order || data);
+    var itemTarget = !(data && data.isChest) ? orderTarget(order) : null;
+    var wanted = this.activeTarget || this.selectedTarget;
+    var selected = !!(wanted && itemTarget && sameTarget(itemTarget, wanted));
+    var badge = null;
+    try {
+      badge = typeof node.getChildByName === 'function' ? node.getChildByName('QOL_DC_TARGET_BADGE') : null;
+    } catch (e) {
+    }
+    if (!selected) {
+      if (badge) badge.active = false;
+      return;
+    }
+    if (!badge) {
+      if (!this.engine || !this.engine.Node) return;
+      try {
+        badge = new this.engine.Node('QOL_DC_TARGET_BADGE');
+        var w = 600;
+        var h = 96;
+        try {
+          var ut = node.getComponent && node.getComponent(this.engine.UITransform);
+          if (ut && ut.width > 0) w = ut.width;
+          if (ut && ut.height > 0) h = ut.height;
+        } catch (e) {
+        }
+        var but = badge.addComponent(this.engine.UITransform);
+        if (but && but.setContentSize) but.setContentSize(w, h);
+        var g = badge.addComponent(this.engine.Graphics);
+        if (g) {
+          g.lineWidth = 6;
+          g.strokeColor = new this.engine.Color(255, 215, 64, 255);
+          try {
+            g.roundRect(-w / 2, -h / 2, w, h, 20);
+          } catch (e) {
+            g.rect(-w / 2, -h / 2, w, h);
+          }
+          g.stroke();
+        }
+        node.addChild(badge);
+      } catch (e) {
+        log('target badge error ' + e);
+        return;
+      }
+    }
+    badge.active = true;
+  };
+
+  DualCombineController.prototype.decorateTopItem = function (comp) {
+    if (!comp || !comp.node) return;
+    this.attachTopItemTouch(comp);
+    this.refreshTopItemBadge(comp);
+  };
+
+  DualCombineController.prototype.refreshTargetBadges = function () {
+    if (!this.selectionApi) return;
+    var view = getDualCombineView(this.selectionApi);
+    if (!view) return;
+    var nodes = topListNodes(view);
+    for (var i = 0; i < nodes.length; i++) {
+      var comp = this.findTopItemComponent(nodes[i]);
+      if (comp) this.refreshTopItemBadge(comp);
+    }
+  };
+
+  DualCombineController.prototype.selectTargetFromItem = function (comp) {
+    var data = safe(function () {
+      return comp.itemData;
+    }, null) || safe(function () {
+      return comp._data;
+    }, null);
+    if (data && data.isChest) return;
+    var order = data && (data.order || data);
+    var target = orderTarget(order);
+    if (!target) return;
+    if (this.enabled) {
+      if (!sameTarget(target, this.activeTarget)) log('target change ignored (auto on)');
+      return;
+    }
+    if (sameTarget(target, this.selectedTarget)) {
+      this.selectedTarget = null;
+      this.doneOrderId = '';
+      log('target cleared');
+      this.refreshMenuButton();
+      this.refreshTargetBadges();
+      return;
+    }
+    this.selectedTarget = target;
+    this.doneOrderId = '';
+    log('target selected ' + targetLabel(target) + ' slot ' + target.slot);
+    this.refreshMenuButton();
+    this.refreshTargetBadges();
+  };
+
+  DualCombineController.prototype.maintainTargetUi = function () {
+    if (!this.topItemPatched) return;
+    var now = Date.now();
+    if (now < this.nextTargetUiAt) return;
+    this.nextTargetUiAt = now + 500;
+    if (!this.selectionApi) {
+      if (this.selectionApiLoading) return;
+      if (Date.now() < this.selectionApiRetryAt) return;
+      this.selectionApiLoading = true;
+      var self = this;
+      loadApi().then(function (api) {
+        self.selectionApiLoading = false;
+        self.selectionApi = api;
+        self.maintainTargetUi();
+      }).catch(function (e) {
+        self.selectionApiLoading = false;
+        self.selectionApiRetryAt = Date.now() + 5000;
+        log('target ui api error ' + e);
+      });
+      return;
+    }
+    var view = getDualCombineView(this.selectionApi);
+    if (!view) return;
+    var nodes = topListNodes(view);
+    for (var i = 0; i < nodes.length; i++) {
+      var comp = this.findTopItemComponent(nodes[i]);
+      if (comp) this.decorateTopItem(comp);
+    }
+  };
+
   DualCombineController.prototype.setPauseReason = function (reason) {
     if (this.pauseReason === reason) return;
     this.pauseReason = reason;
@@ -786,12 +1132,19 @@ System.register([], function (_export, _context) {
   };
 
   DualCombineController.prototype.toggle = function () {
-    this.enabled = !this.enabled;
+    var next = !this.enabled;
+    if (next) {
+      this.activeTarget = this.selectedTarget ? { orderId: this.selectedTarget.orderId, slot: this.selectedTarget.slot } : null;
+      this.doneOrderId = '';
+    } else {
+      this.activeTarget = null;
+    }
+    this.enabled = next;
     this.busyUntil = Date.now() + 100;
     this.pauseReason = '';
     if (!this.enabled) this.clearPending();
     this.refreshMenuButton();
-    log('auto ' + (this.enabled ? 'on' : 'off'));
+    log('auto ' + (this.enabled ? 'on' : 'off') + (this.enabled && this.activeTarget ? ' target ' + targetLabel(this.activeTarget) : ''));
     if (this.enabled) {
       var self = this;
       setTimeout(function () {
@@ -800,10 +1153,15 @@ System.register([], function (_export, _context) {
     }
   };
 
-  DualCombineController.prototype.stopAuto = function (reason) {
+  DualCombineController.prototype.stopAuto = function (reason, doneLabel) {
     if (!this.enabled) return;
     this.enabled = false;
     this.pauseReason = '';
+    this.activeTarget = null;
+    if (reason === 'TARGET_DONE' || reason === 'TARGET_GONE') {
+      this.selectedTarget = null;
+      this.doneOrderId = doneLabel || '';
+    }
     this.clearPending();
     if (this.scheduledTick) {
       clearTimeout(this.scheduledTick);
@@ -901,8 +1259,15 @@ System.register([], function (_export, _context) {
     var model = getDualCombineModel(api);
     if (!model || !model.cells) return;
     var cells = collectCells(model);
-    var orders = model.orders || [];
     var nowSec = serverNow(api);
+    var scoped = scopeOrdersForTarget(model.orders || [], this.activeTarget, nowSec);
+    if (scoped.gone) {
+      var goneLabel = targetLabel(this.activeTarget);
+      log('target gone ' + goneLabel);
+      this.stopAuto('TARGET_GONE', goneLabel);
+      return;
+    }
+    var orders = scoped.orders;
     var self = this;
     var getPiece = function (id) {
       return safe(function () {
@@ -979,6 +1344,11 @@ System.register([], function (_export, _context) {
         });
         self.busyUntil = Date.now() + 500;
         log('submit order ' + orderId + ' slot ' + order.slot);
+        if (self.activeTarget && matchesTarget(order, self.activeTarget)) {
+          var doneLabel = targetLabel(self.activeTarget);
+          log('target done ' + doneLabel);
+          self.stopAuto('TARGET_DONE', doneLabel);
+        }
       });
       log('submit request ' + orderId);
     } catch (e) {
@@ -1104,6 +1474,7 @@ System.register([], function (_export, _context) {
       app.__qolDualCombine = controller;
       controller.start();
       startOfficialGatePatch();
+      startTargetSelectionPatch(controller);
       hookMenu(app, controller);
       log('installed');
       return controller;
@@ -1132,6 +1503,13 @@ System.register([], function (_export, _context) {
     findMerge: findMerge,
     findProducer: findProducer,
     shouldStopForNoStamina: shouldStopForNoStamina,
+    orderTarget: orderTarget,
+    targetLabel: targetLabel,
+    sameTarget: sameTarget,
+    matchesTarget: matchesTarget,
+    scopeOrdersForTarget: scopeOrdersForTarget,
+    DualCombineController: DualCombineController,
+    patchTopItemSelection: patchTopItemSelection,
     leadsToDemand: leadsToDemand,
     isProducerPiece: isProducerPiece,
     outputsFor: outputsFor,

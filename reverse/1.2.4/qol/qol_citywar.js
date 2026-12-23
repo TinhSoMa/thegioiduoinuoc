@@ -15,9 +15,13 @@ System.register([], function (_export, _context) {
   var SPEED_RUBY_RETRY_MS = 3000;
   var SPEED_RUBY_MAX_ATTEMPTS = 3;
   var SPEED_END_WAIT_MS = 3000;
-  var SPEED_MOVE_GRACE_MS = 12000;
+  var SPEED_MOVE_GRACE_MS = 30000;
   var REPAIR_RUBY_POLL_MS = 400;
   var REPAIR_RUBY_WAIT_MS = 5000;
+  var OFFWORLD_SYNC_MS = 10000;
+  var OFFWORLD_RETRY_MS = 15000;
+  var OFFWORLD_ASK_TIMEOUT_MS = 8000;
+  var OFFWORLD_MAP_RETRY_MS = 30000;
   var DEFAULT_SHIP_IDS = ['1远征船', '2远征船', '3远征船'];
   var CITY_STATE_BATTLING = 2;
   var OBJECTIVE_ATTACK = 'attack';
@@ -32,7 +36,9 @@ System.register([], function (_export, _context) {
     'chunks:///_virtual/ProtocolCodec.js',
     'chunks:///_virtual/proto-bundle.js',
     'chunks:///_virtual/AllItemsModel.ts',
-    'chunks:///_virtual/GameConstants.ts'
+    'chunks:///_virtual/GameConstants.ts',
+    'chunks:///_virtual/FactoryUtil.ts',
+    'chunks:///_virtual/ScenarioUitls.ts'
   ];
 
   var apiPromise = null;
@@ -101,9 +107,11 @@ System.register([], function (_export, _context) {
         newMsg: mods[4] && mods[4].newMsg,
         protocol: mods[5] && mods[5].protocol,
         items: mods[6] && mods[6].WellKnownItems,
-        constants: mods[7] && mods[7].GameConstants
+        constants: mods[7] && mods[7].GameConstants,
+        factoryUtil: mods[8] && mods[8].FactoryUtil,
+        scenarioUtils: mods[9] && mods[9].ScenarioUtils
       };
-      if (!api.warUtil || !api.bs || !api.worldManager || !api.network || !api.newMsg || !api.protocol || !api.items || !api.constants) {
+      if (!api.warUtil || !api.bs || !api.worldManager || !api.network || !api.newMsg || !api.protocol || !api.items || !api.constants || !api.factoryUtil) {
         throw new Error('missing city-war modules');
       }
       return api;
@@ -424,6 +432,267 @@ System.register([], function (_export, _context) {
     return text.slice(0, Math.max(1, max - 1)) + '…';
   }
 
+  function hasOwn(obj, key) {
+    return !!obj && Object.prototype.hasOwnProperty.call(obj, key);
+  }
+
+  function hasLiveWorld(inst) {
+    if (!inst || !inst.worldModelMgr || !inst.worldMap) return false;
+    if (typeof inst.worldMap.calCityDistance !== 'function') return false;
+    if (hasOwn(inst.worldMap, '_cityId2GridIdx') && !inst.worldMap._cityId2GridIdx) return false;
+    return true;
+  }
+
+  function createWorldCache() {
+    return {
+      cities: new Map(),
+      declarations: [],
+      assembleCityId: 0,
+      warStartTime: 0,
+      warEndTime: 0,
+      chipGrids: Object.create(null),
+      geometry: null,
+      ready: false,
+      infoLoaded: false,
+      declLoaded: false,
+      infoSyncedAt: 0,
+      declSyncedAt: 0,
+      infoRetryAt: 0,
+      declRetryAt: 0,
+      infoErrorAt: 0,
+      declErrorAt: 0,
+      infoLogged: false,
+      declLogged: false,
+      mapLoading: false,
+      mapLoadingAt: 0,
+      mapRetryAt: 0,
+      mapErrorAt: 0
+    };
+  }
+
+  function declarationSnapshot(raw) {
+    return {
+      attackGuildIdx: num(raw && raw.attackGuildIdx, 0),
+      defenceGuildIdx: num(raw && raw.defenceGuildIdx, 0),
+      cityId: num(raw && raw.cityId, 0)
+    };
+  }
+
+  function mergeCitySnapshot(raw, previous, myGuildIdx) {
+    if (!raw) return previous || null;
+    var id = num(raw.cityId, 0);
+    if (id <= 0) id = num(raw.id, 0);
+    if (id <= 0) return previous || null;
+    var city = previous ? {
+      cityId: previous.cityId,
+      id: previous.id,
+      cityName: previous.cityName,
+      level: previous.level,
+      state: previous.state,
+      guildIdx: previous.guildIdx,
+      attackFleetNum: previous.attackFleetNum,
+      defenceFleetNum: previous.defenceFleetNum,
+      priorityAtkFleetNum: previous.priorityAtkFleetNum,
+      priorityDefFleetNum: previous.priorityDefFleetNum,
+      gridIdx: previous.gridIdx,
+      battlePoints: previous.battlePoints
+    } : {
+      cityId: id,
+      id: String(id),
+      cityName: '',
+      level: 0,
+      state: 0,
+      guildIdx: 0,
+      attackFleetNum: 0,
+      defenceFleetNum: 0,
+      priorityAtkFleetNum: 0,
+      priorityDefFleetNum: 0,
+      gridIdx: 0,
+      battlePoints: null
+    };
+    city.cityId = id;
+    city.id = String(id);
+    if (typeof raw.cityName === 'string') city.cityName = raw.cityName;
+    if (hasOwn(raw, 'level')) city.level = num(raw.level, city.level);
+    if (hasOwn(raw, 'state')) city.state = num(raw.state, city.state);
+    if (hasOwn(raw, 'guildIdx')) city.guildIdx = num(raw.guildIdx, city.guildIdx);
+    if (hasOwn(raw, 'attackFleetNum')) city.attackFleetNum = num(raw.attackFleetNum, city.attackFleetNum);
+    if (hasOwn(raw, 'defenceFleetNum')) city.defenceFleetNum = num(raw.defenceFleetNum, city.defenceFleetNum);
+    if (hasOwn(raw, 'priorityAtkFleetNum')) city.priorityAtkFleetNum = num(raw.priorityAtkFleetNum, city.priorityAtkFleetNum);
+    if (hasOwn(raw, 'priorityDefFleetNum')) city.priorityDefFleetNum = num(raw.priorityDefFleetNum, city.priorityDefFleetNum);
+    if (hasOwn(raw, 'gridIdx')) city.gridIdx = num(raw.gridIdx, city.gridIdx);
+    if (hasOwn(raw, 'battlePoints')) city.battlePoints = raw.battlePoints;
+    city.isMyForce = function () {
+      return num(this.guildIdx, 0) === myGuildIdx;
+    };
+    return city;
+  }
+
+  function geometryFromWorldMap(worldMap) {
+    if (!worldMap) return null;
+    var width = num(worldMap._mapWidth, 0);
+    var height = num(worldMap._mapHeight, 0);
+    var tileWidth = num(worldMap._tileWidth, 0);
+    var tileHeight = num(worldMap._tileHeight, 0);
+    var sizeWidth = num(worldMap._mapSize && worldMap._mapSize.width, 0);
+    var sizeHeight = num(worldMap._mapSize && worldMap._mapSize.height, 0);
+    var offsetX = num(worldMap._mapOffset && worldMap._mapOffset.x, NaN);
+    var offsetY = num(worldMap._mapOffset && worldMap._mapOffset.y, NaN);
+    if (!(width > 0 && height > 0 && tileWidth > 0 && tileHeight > 0)) return null;
+    if (!(sizeWidth > 0 && sizeHeight > 0) || !isFinite(offsetX) || !isFinite(offsetY)) return null;
+    var cityGrid = Object.create(null);
+    var source = worldMap._cityId2GridIdx;
+    if (source && typeof source.forEach === 'function') {
+      source.forEach(function (grid, id) {
+        var cityId = num(id, 0);
+        var gridIdx = num(grid, -1);
+        if (cityId > 0 && gridIdx >= 0) cityGrid[cityId] = gridIdx;
+      });
+    }
+    var chipGrids = [];
+    var chipData = worldMap._chipMineData;
+    if (Array.isArray(chipData)) {
+      for (var i = 0; i < chipData.length; i++) {
+        var chipGrid = num(chipData[i], -1);
+        if (chipGrid >= 0) chipGrids.push(chipGrid);
+      }
+    }
+    return {
+      mapWidth: width,
+      mapHeight: height,
+      tileWidth: tileWidth,
+      tileHeight: tileHeight,
+      sizeWidth: sizeWidth,
+      sizeHeight: sizeHeight,
+      offsetX: offsetX,
+      offsetY: offsetY,
+      cityGrid: cityGrid,
+      chipGrids: chipGrids
+    };
+  }
+
+  function geometryFromMapAsset(asset) {
+    var data = asset && asset.json ? asset.json : asset;
+    var info = data && data.mapInfo;
+    if (!info) return null;
+    var width = num(info.width, 0);
+    var height = num(info.height, 0);
+    var tileWidth = num(info.tileWidth, 0);
+    var tileHeight = num(info.tileHeight, 0);
+    if (!(width > 0 && height > 0 && tileWidth > 0 && tileHeight > 0)) return null;
+    var sizeWidth = width * tileWidth + tileWidth / 2;
+    var sizeHeight = height * tileHeight / 2 + tileHeight / 2;
+    var cityGrid = Object.create(null);
+    var cityInfo = data.cityInfo;
+    if (cityInfo) {
+      for (var key in cityInfo) {
+        if (!hasOwn(cityInfo, key)) continue;
+        var entry = cityInfo[key];
+        var cityId = num(key, 0);
+        if (cityId <= 0 && entry) cityId = num(entry.id, 0);
+        var gridIdx = num(entry && entry.gridIdx, -1);
+        if (cityId > 0 && gridIdx >= 0) cityGrid[cityId] = gridIdx;
+      }
+    }
+    var chipGrids = [];
+    if (Array.isArray(data.chipData)) {
+      for (var i = 0; i < data.chipData.length; i++) {
+        var chipGrid = num(data.chipData[i], -1);
+        if (chipGrid >= 0) chipGrids.push(chipGrid);
+      }
+    }
+    return {
+      mapWidth: width,
+      mapHeight: height,
+      tileWidth: tileWidth,
+      tileHeight: tileHeight,
+      sizeWidth: sizeWidth,
+      sizeHeight: sizeHeight,
+      offsetX: -sizeWidth / 2,
+      offsetY: -sizeHeight / 2,
+      cityGrid: cityGrid,
+      chipGrids: chipGrids
+    };
+  }
+
+  function gridPosition(geometry, gridIdx) {
+    if (!geometry) return null;
+    var width = num(geometry.mapWidth, 0);
+    var idx = num(gridIdx, -1);
+    if (!(width > 0) || idx < 0) return null;
+    var col = idx % width;
+    var row = Math.floor(idx / width);
+    var even = row % 2 === 0;
+    var x = (even ? col * geometry.tileWidth + geometry.tileWidth / 2 : (col + 1) * geometry.tileWidth) + geometry.offsetX;
+    var y = geometry.sizeHeight - (row + 1) * geometry.tileHeight / 2 - geometry.tileHeight / 2 + geometry.offsetY;
+    return { x: x, y: y };
+  }
+
+  function geometryDistance(geometry, fromCityId, toCityId) {
+    if (!geometry || !geometry.cityGrid) return 0;
+    var fromGrid = geometry.cityGrid[num(fromCityId, 0)];
+    var toGrid = geometry.cityGrid[num(toCityId, 0)];
+    if (fromGrid === undefined || toGrid === undefined) return 0;
+    var a = gridPosition(geometry, fromGrid);
+    var b = gridPosition(geometry, toGrid);
+    if (!a || !b) return 0;
+    var dx = a.x - b.x;
+    var dy = a.y - b.y;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  function addChipGrids(target, grids) {
+    if (!target || !grids) return;
+    if (Array.isArray(grids)) {
+      for (var i = 0; i < grids.length; i++) target[String(grids[i])] = true;
+    } else if (typeof grids.forEach === 'function') {
+      grids.forEach(function (grid, key) {
+        var value = typeof grid === 'number' || typeof grid === 'string' ? grid : key;
+        target[String(value)] = true;
+      });
+    }
+  }
+
+  function fleetCurrentGrid(fleet, cache) {
+    if (!fleet) return 0;
+    var grid = num(fleet.curGridIdx, -1);
+    if (grid >= 0 && fleet.curGridIdx !== null && fleet.curGridIdx !== undefined && fleet.curGridIdx !== 0) return grid;
+    var cityId = num(fleet.cityId, 0);
+    if (cityId <= 0) return 0;
+    if (cache && cache.geometry && cache.geometry.cityGrid) {
+      var mapped = cache.geometry.cityGrid[cityId];
+      if (mapped !== undefined) return num(mapped, 0);
+    }
+    var city = cache && cache.cities ? cache.cities.get(cityId) : null;
+    return num(city && city.gridIdx, 0);
+  }
+
+  function offworldTroops(api, cache) {
+    var warModel = api && api.bs && api.bs.model && api.bs.model.war;
+    var fleetMap = warModel && warModel.myFleetMap;
+    var out = [];
+    if (!fleetMap || typeof fleetMap.forEach !== 'function') return out;
+    fleetMap.forEach(function (fleet, key) {
+      if (!fleet) return;
+      var id = fleet.buildingId ? String(fleet.buildingId) : String(key || '');
+      if (!id) return;
+      var state = num(fleet.state, 1);
+      out.push({
+        buildingId: id,
+        index: shipIndex(id),
+        cityId: num(fleet.cityId, 0),
+        state: state,
+        troopState: state,
+        treasureLootUid: num(fleet.treasureLootUid, 0),
+        fleet: fleet,
+        getCurGridIdx: function () {
+          return fleetCurrentGrid(fleet, cache);
+        }
+      });
+    });
+    return out;
+  }
+
   function CityWarController(app, engine) {
     this.app = app;
     this.engine = engine;
@@ -443,8 +712,9 @@ System.register([], function (_export, _context) {
     this.defenseCityId = 0;
     this.attackPinned = false;
     this.defensePinned = false;
-    this.useSpeedRuby = false;
     this.speedPending = Object.create(null);
+    this.speedDone = Object.create(null);
+    this.speedState = Object.create(null);
     this.repairRubyPending = Object.create(null);
     this.repairConfig = normalizeRepairConfig(null);
     this.repairConfigLoaded = false;
@@ -457,7 +727,460 @@ System.register([], function (_export, _context) {
     this.shipPage = 0;
     this.selectedShipId = '';
     this.lastMenuLabel = '';
+    this.worldCache = createWorldCache();
+    this.offworldMode = false;
+    this.worldListenersBound = false;
+    this.worldListeners = {};
+    this.infoAskPending = false;
+    this.declAskPending = false;
+    this.nextInfoSyncAt = 0;
+    this.nextDeclSyncAt = 0;
   }
+
+  CityWarController.prototype.bindWorldListeners = function (api) {
+    if (this.worldListenersBound) return;
+    var net = api && api.network && api.network.instance;
+    if (!net || typeof net.addEventListener !== 'function') return;
+    this.worldListenersBound = true;
+    var self = this;
+    var names = ['SCity', 'SCWarDeclaration', 'SCRemoveDeclaration', 'SCCityWarTime', 'SCAssembleCity'];
+    for (var i = 0; i < names.length; i++) {
+      var name = names[i];
+      (function (eventName) {
+        var handler = function (msg) {
+          try {
+            self.onWorldEvent(eventName, msg);
+          } catch (e) {
+            log('world event error ' + eventName + ' ' + e);
+          }
+        };
+        self.worldListeners[eventName] = handler;
+        try {
+          net.addEventListener(eventName, handler, self);
+        } catch (e) {
+          log('world listen error ' + eventName + ' ' + e);
+        }
+      })(name);
+    }
+  };
+
+  CityWarController.prototype.syncCacheFromLive = function (api, worldModelMgr, worldMap, myGuildIdx) {
+    var cache = this.worldCache;
+    cache.ready = false;
+    if (worldModelMgr) {
+      try {
+        var cityModels = worldModelMgr._cityModels;
+        if (cityModels && typeof cityModels.forEach === 'function') {
+          cityModels.forEach(function (raw, id) {
+            var cityId = num(id, 0);
+            if (cityId <= 0 && raw) cityId = num(raw.cityId, 0);
+            if (cityId <= 0 && raw) cityId = num(raw.id, 0);
+            if (cityId <= 0 || !raw) return;
+            var previous = cache.cities.get(cityId);
+            var merged = mergeCitySnapshot({
+              cityId: cityId,
+              cityName: raw.cityName,
+              level: raw.level,
+              state: raw.state,
+              guildIdx: raw.guildIdx,
+              attackFleetNum: raw.attackFleetNum,
+              defenceFleetNum: raw.defenceFleetNum,
+              priorityAtkFleetNum: raw.priorityAtkFleetNum,
+              priorityDefFleetNum: raw.priorityDefFleetNum,
+              gridIdx: raw.gridIdx,
+              battlePoints: raw.battlePoints
+            }, previous, myGuildIdx);
+            if (merged) cache.cities.set(cityId, merged);
+          });
+        }
+      } catch (e) {
+        log('live city cache error ' + e);
+      }
+      try {
+        if (Array.isArray(worldModelMgr._declareArray)) {
+          var declarations = [];
+          for (var i = 0; i < worldModelMgr._declareArray.length; i++) {
+            declarations.push(declarationSnapshot(worldModelMgr._declareArray[i]));
+          }
+          cache.declarations = declarations;
+        }
+        if (worldModelMgr.assembleCityId !== undefined) cache.assembleCityId = num(worldModelMgr.assembleCityId, 0);
+        if (worldModelMgr.warStartTime !== undefined) cache.warStartTime = num(worldModelMgr.warStartTime, 0);
+        if (worldModelMgr.warEndTime !== undefined) cache.warEndTime = num(worldModelMgr.warEndTime, 0);
+      } catch (e) {
+        log('live declaration cache error ' + e);
+      }
+      try {
+        var chipModelMap = worldModelMgr._chipMineMap;
+        if (chipModelMap && typeof chipModelMap.forEach === 'function') {
+          chipModelMap.forEach(function (value, key) {
+            if (key !== undefined && key !== null) cache.chipGrids[String(key)] = true;
+          });
+        }
+      } catch (e) {
+        log('live chip cache error ' + e);
+      }
+      cache.infoLoaded = true;
+      cache.declLoaded = true;
+    }
+    var geometry = geometryFromWorldMap(worldMap);
+    if (geometry) {
+      cache.geometry = geometry;
+      addChipGrids(cache.chipGrids, geometry.chipGrids);
+      cache.mapRetryAt = 0;
+    }
+    cache.ready = !!(cache.infoLoaded && cache.declLoaded);
+  };
+
+  CityWarController.prototype.applyCityList = function (list, myGuildIdx, api) {
+    if (!Array.isArray(list)) return;
+    var cache = this.worldCache;
+    for (var i = 0; i < list.length; i++) {
+      var raw = list[i];
+      if (!raw) continue;
+      var id = num(raw.id, num(raw.cityId, 0));
+      if (id <= 0) continue;
+      var merged = mergeCitySnapshot(raw, cache.cities.get(id), myGuildIdx);
+      if (!merged) continue;
+      if (!merged.cityName && api && api.warUtil && typeof api.warUtil.cityCfg === 'function') {
+        var cfg = safe(function () {
+          return api.warUtil.cityCfg(id);
+        }, null);
+        if (cfg) {
+          if (cfg.name) merged.cityName = String(cfg.name);
+          if (!(merged.level > 0)) merged.level = num(cfg.level, merged.level);
+        }
+      }
+      cache.cities.set(id, merged);
+    }
+  };
+
+  CityWarController.prototype.onWorldEvent = function (name, msg) {
+    if (!msg) return;
+    var cache = this.worldCache;
+    var api = this.api;
+    var myGuildIdx = num(safe(function () {
+      return api.warUtil.myGuildIndex();
+    }, 0), 0);
+    if (name === 'SCity') {
+      this.applyCityList(msg.cities, myGuildIdx, api);
+      cache.infoSyncedAt = Date.now();
+      return;
+    }
+    if (name === 'SCWarDeclaration') {
+      if (Array.isArray(msg.declarations)) {
+        for (var i = 0; i < msg.declarations.length; i++) {
+          var declaration = declarationSnapshot(msg.declarations[i]);
+          if (declaration.cityId > 0) cache.declarations.push(declaration);
+        }
+      }
+      cache.declSyncedAt = Date.now();
+      return;
+    }
+    if (name === 'SCRemoveDeclaration') {
+      if (msg.all) {
+        cache.declarations = [];
+        cache.assembleCityId = 0;
+      } else if (msg.declaration) {
+        var target = declarationSnapshot(msg.declaration);
+        if (target.cityId && !target.attackGuildIdx && !target.defenceGuildIdx) {
+          for (var j = cache.declarations.length - 1; j >= 0; j--) {
+            if (cache.declarations[j].cityId === target.cityId) cache.declarations.splice(j, 1);
+          }
+        } else {
+          for (var k = 0; k < cache.declarations.length; k++) {
+            var current = cache.declarations[k];
+            if (current.cityId === target.cityId && current.attackGuildIdx === target.attackGuildIdx && current.defenceGuildIdx === target.defenceGuildIdx) {
+              cache.declarations.splice(k, 1);
+              break;
+            }
+          }
+        }
+      }
+      return;
+    }
+    if (name === 'SCCityWarTime') {
+      cache.warStartTime = num(msg.startTime, 0);
+      cache.warEndTime = num(msg.endTime, 0);
+      return;
+    }
+    if (name === 'SCAssembleCity') {
+      cache.assembleCityId = num(msg.cityId, 0);
+    }
+  };
+
+  CityWarController.prototype.applyWorldInfo = function (api, response, myGuildIdx) {
+    var cache = this.worldCache;
+    this.applyCityList(response && response.cities, myGuildIdx, api);
+    cache.infoLoaded = true;
+    cache.infoSyncedAt = Date.now();
+    cache.infoRetryAt = 0;
+    cache.infoErrorAt = 0;
+    cache.ready = !!(cache.infoLoaded && cache.declLoaded);
+    if (!cache.infoLogged) {
+      cache.infoLogged = true;
+      log('offworld info loaded cities=' + cache.cities.size);
+    }
+  };
+
+  CityWarController.prototype.applyWarDeclaration = function (response) {
+    var cache = this.worldCache;
+    if (response && Array.isArray(response.declarations)) {
+      var list = [];
+      for (var i = 0; i < response.declarations.length; i++) {
+        var declaration = declarationSnapshot(response.declarations[i]);
+        if (declaration.cityId > 0) list.push(declaration);
+      }
+      cache.declarations = list;
+    }
+    if (response) {
+      if (response.startTime !== undefined) cache.warStartTime = num(response.startTime, 0);
+      if (response.endTime !== undefined) cache.warEndTime = num(response.endTime, 0);
+      if (response.assembleCityId !== undefined) cache.assembleCityId = num(response.assembleCityId, 0);
+    }
+    cache.declLoaded = true;
+    cache.declSyncedAt = Date.now();
+    cache.declRetryAt = 0;
+    cache.declErrorAt = 0;
+    cache.ready = !!(cache.infoLoaded && cache.declLoaded);
+    if (!cache.declLogged) {
+      cache.declLogged = true;
+      log('offworld declarations loaded count=' + cache.declarations.length);
+    }
+  };
+
+  CityWarController.prototype.syncOffworld = function (api, now, myGuildIdx) {
+    var cache = this.worldCache;
+    var client = api && api.network && api.network.instance && api.network.instance.client;
+    if (!client || typeof client.ask !== 'function' || typeof api.newMsg !== 'function') return;
+    var self = this;
+    if (!this.infoAskPending && now >= this.nextInfoSyncAt && now >= num(cache.infoRetryAt, 0)) {
+      this.infoAskPending = true;
+      this.nextInfoSyncAt = now + OFFWORLD_SYNC_MS;
+      try {
+        var infoMsg = api.newMsg('WorldInfoRequest', { screenCenter: { x: 0, y: 0 } });
+        Promise.resolve(client.ask(infoMsg, OFFWORLD_ASK_TIMEOUT_MS)).then(function (response) {
+          self.infoAskPending = false;
+          self.applyWorldInfo(api, response, myGuildIdx);
+        }).catch(function (e) {
+          self.infoAskPending = false;
+          cache.infoRetryAt = Date.now() + OFFWORLD_RETRY_MS;
+          if (!cache.infoErrorAt) log('offworld info error ' + e);
+          cache.infoErrorAt = Date.now();
+        });
+      } catch (e) {
+        this.infoAskPending = false;
+        cache.infoRetryAt = now + OFFWORLD_RETRY_MS;
+        if (!cache.infoErrorAt) log('offworld info error ' + e);
+        cache.infoErrorAt = now;
+      }
+    }
+    if (!this.declAskPending && now >= this.nextDeclSyncAt && now >= num(cache.declRetryAt, 0)) {
+      this.declAskPending = true;
+      this.nextDeclSyncAt = now + OFFWORLD_SYNC_MS;
+      try {
+        var declMsg = api.newMsg('WarDeclarationRequest', {});
+        Promise.resolve(client.ask(declMsg, OFFWORLD_ASK_TIMEOUT_MS)).then(function (response) {
+          self.declAskPending = false;
+          self.applyWarDeclaration(response);
+        }).catch(function (e) {
+          self.declAskPending = false;
+          cache.declRetryAt = Date.now() + OFFWORLD_RETRY_MS;
+          if (!cache.declErrorAt) log('offworld declaration error ' + e);
+          cache.declErrorAt = Date.now();
+        });
+      } catch (e) {
+        this.declAskPending = false;
+        cache.declRetryAt = now + OFFWORLD_RETRY_MS;
+        if (!cache.declErrorAt) log('offworld declaration error ' + e);
+        cache.declErrorAt = now;
+      }
+    }
+  };
+
+  CityWarController.prototype.scenarioMapName = function (api) {
+    var utils = api && api.scenarioUtils;
+    if (utils && typeof utils.getMapName === 'function') {
+      var name = safe(function () {
+        return utils.getMapName();
+      }, '');
+      if (name) return String(name);
+    }
+    var inst = api && api.worldManager && api.worldManager.inst;
+    var playerInfo = api && api.bs && api.bs.model && api.bs.model.playerInfo;
+    var id = num(playerInfo && playerInfo.scenarioId, 0);
+    if (id <= 0) id = num(inst && inst.scenarioId, 0);
+    if (id <= 0 && utils && typeof utils.getScenarioId === 'function') {
+      id = num(safe(function () {
+        return utils.getScenarioId();
+      }, 0), 0);
+    }
+    return id > 0 ? 'world_map/world_map' + id : '';
+  };
+
+  CityWarController.prototype.ensureOffworldMap = function (api, now) {
+    var cache = this.worldCache;
+    if (cache.geometry) return;
+    if (cache.mapLoading) {
+      if (!cache.mapLoadingAt || now - cache.mapLoadingAt < OFFWORLD_ASK_TIMEOUT_MS) return;
+      cache.mapLoading = false;
+      cache.mapLoadingAt = 0;
+      cache.mapRetryAt = now + OFFWORLD_MAP_RETRY_MS;
+      if (!cache.mapErrorAt) log('offworld map load timeout');
+      cache.mapErrorAt = now;
+      return;
+    }
+    if (now < num(cache.mapRetryAt, 0)) return;
+    if (!cache.infoLoaded) return;
+    var res = api && api.bs && api.bs.res;
+    if (!res || typeof res.load !== 'function') {
+      cache.mapRetryAt = now + OFFWORLD_MAP_RETRY_MS;
+      if (!cache.mapErrorAt) log('offworld map missing resource manager');
+      cache.mapErrorAt = now;
+      return;
+    }
+    var path = this.scenarioMapName(api);
+    if (!path) {
+      cache.mapRetryAt = now + OFFWORLD_MAP_RETRY_MS;
+      if (!cache.mapErrorAt) log('offworld map missing path');
+      cache.mapErrorAt = now;
+      return;
+    }
+    var self = this;
+    cache.mapLoading = true;
+    cache.mapLoadingAt = now;
+    try {
+      res.load(path, function (err, asset) {
+        cache.mapLoading = false;
+        cache.mapLoadingAt = 0;
+        if (err) {
+          cache.mapRetryAt = Date.now() + OFFWORLD_MAP_RETRY_MS;
+          if (!cache.mapErrorAt) log('offworld map load error ' + (err.message || err));
+          cache.mapErrorAt = Date.now();
+          return;
+        }
+        var geometry = geometryFromMapAsset(asset);
+        if (!geometry) {
+          cache.mapRetryAt = Date.now() + OFFWORLD_MAP_RETRY_MS;
+          if (!cache.mapErrorAt) log('offworld map load invalid ' + path);
+          cache.mapErrorAt = Date.now();
+          return;
+        }
+        cache.geometry = geometry;
+        addChipGrids(cache.chipGrids, geometry.chipGrids);
+        cache.mapRetryAt = 0;
+        cache.mapErrorAt = 0;
+        log('offworld map loaded ' + path + ' cities=' + Object.keys(geometry.cityGrid).length);
+      });
+    } catch (e) {
+      cache.mapLoading = false;
+      cache.mapLoadingAt = 0;
+      cache.mapRetryAt = now + OFFWORLD_MAP_RETRY_MS;
+      if (!cache.mapErrorAt) log('offworld map load error ' + e);
+      cache.mapErrorAt = now;
+    }
+  };
+
+  CityWarController.prototype.createOffworldWorldModelMgr = function (api) {
+    var cache = this.worldCache;
+    var myGuildIdx = num(safe(function () {
+      return api.warUtil.myGuildIndex();
+    }, 0), 0);
+    return {
+      assembleCityId: cache.assembleCityId,
+      warStartTime: cache.warStartTime,
+      warEndTime: cache.warEndTime,
+      isWarTime: function () {
+        var now = num(safe(function () {
+          return api.bs.timer.getServerTime();
+        }, Date.now() / 1000), Date.now() / 1000);
+        return now >= cache.warStartTime && now <= cache.warEndTime;
+      },
+      myDeclareArr: function () {
+        var out = [];
+        for (var i = 0; i < cache.declarations.length; i++) {
+          var item = cache.declarations[i];
+          if (item.attackGuildIdx === myGuildIdx || item.defenceGuildIdx === myGuildIdx) out.push(item);
+        }
+        return out;
+      },
+      isCityDeclared: function (guildIdx, cityId) {
+        for (var i = 0; i < cache.declarations.length; i++) {
+          var item = cache.declarations[i];
+          if (item.attackGuildIdx === num(guildIdx, 0) && item.cityId === num(cityId, 0)) return item;
+        }
+        return null;
+      },
+      getDeclaredGuildIdx: function (cityId) {
+        for (var i = 0; i < cache.declarations.length; i++) {
+          if (cache.declarations[i].cityId === num(cityId, 0)) return cache.declarations[i].attackGuildIdx;
+        }
+        return 0;
+      },
+      getAllDeclaredGuildInCity: function (cityId) {
+        var out = [];
+        for (var i = 0; i < cache.declarations.length; i++) {
+          if (cache.declarations[i].cityId === num(cityId, 0)) out.push(cache.declarations[i]);
+        }
+        return out;
+      },
+      getCityModel: function (id) {
+        return cache.cities.get(num(id, 0)) || null;
+      },
+      myCityModels: function () {
+        var out = [];
+        cache.cities.forEach(function (city) {
+          if (city.guildIdx === myGuildIdx) out.push(city);
+        });
+        return out;
+      },
+      getOwnAllTroop: function () {
+        return offworldTroops(api, cache);
+      },
+      isChipMine: function (gridIdx) {
+        return !!cache.chipGrids[String(num(gridIdx, 0))];
+      }
+    };
+  };
+
+  CityWarController.prototype.createOffworldWorldMap = function (cache) {
+    return {
+      calCityDistance: function (fromCityId, toCityId) {
+        return geometryDistance(cache.geometry, fromCityId, toCityId);
+      }
+    };
+  };
+
+  CityWarController.prototype.contextWorldModelMgr = function (api) {
+    if (!api) return null;
+    var inst = api.worldManager && api.worldManager.inst;
+    if (!inst) return null;
+    var now = Date.now();
+    var myGuildIdx = num(safe(function () {
+      return api.warUtil.myGuildIndex();
+    }, 0), 0);
+    var liveWorldModelMgr = inst.worldModelMgr;
+    var liveWorldMap = inst.worldMap;
+    var worldModelMgr;
+    var worldMap;
+    if (hasLiveWorld(inst)) {
+      this.offworldMode = false;
+      this.bindWorldListeners(api);
+      this.syncCacheFromLive(api, liveWorldModelMgr, liveWorldMap, myGuildIdx);
+      worldModelMgr = liveWorldModelMgr;
+      worldMap = liveWorldMap;
+    } else {
+      this.offworldMode = true;
+      this.bindWorldListeners(api);
+      this.syncOffworld(api, now, myGuildIdx);
+      this.ensureOffworldMap(api, now);
+      worldModelMgr = this.createOffworldWorldModelMgr(api);
+      worldMap = this.createOffworldWorldMap(this.worldCache);
+    }
+    this.activeWorldModelMgr = worldModelMgr;
+    this.activeWorldMap = worldMap;
+    return worldModelMgr;
+  };
 
   CityWarController.prototype.start = function () {
     if (this.timer) return;
@@ -503,6 +1226,8 @@ System.register([], function (_export, _context) {
     this.enabled = false;
     this.pending = Object.create(null);
     this.speedPending = Object.create(null);
+    this.speedDone = Object.create(null);
+    this.speedState = Object.create(null);
     this.repairingId = '';
     this.repairUntil = 0;
     this.busyUntil = 0;
@@ -530,6 +1255,7 @@ System.register([], function (_export, _context) {
     loadApi().then(function (api) {
       self.loadingApi = false;
       self.api = api;
+      self.bindWorldListeners(api);
       if (!self.enabled) return;
       if (Date.now() < self.busyUntil || self.repairingId) return;
       try {
@@ -579,12 +1305,12 @@ System.register([], function (_export, _context) {
   };
 
   CityWarController.prototype.run = function (api, now) {
-    if (!api.worldManager.inst || !api.worldManager.inst.worldModelMgr) {
+    var inst = api.worldManager && api.worldManager.inst;
+    if (!inst) {
       this.setPauseReason('API');
       log('api missing world manager');
       return;
     }
-    var worldModelMgr = api.worldManager.inst.worldModelMgr;
     var myGuildIdx = num(safe(function () {
       return api.warUtil.myGuildIndex();
     }, 0), 0);
@@ -592,9 +1318,27 @@ System.register([], function (_export, _context) {
       this.setPauseReason('NO_GUILD');
       return;
     }
-    var attackTargets = collectDeclaredTargets(worldModelMgr, myGuildIdx);
-    var defenseTargets = collectDefenseTargets(worldModelMgr, myGuildIdx);
-    this.refreshSelections(worldModelMgr, attackTargets, defenseTargets);
+    var liveWorldModelMgr = inst.worldModelMgr;
+    var liveWorldMap = inst.worldMap;
+    var isLiveWorld = hasLiveWorld(inst);
+    var worldModelMgr = null;
+    var worldMap = null;
+    if (isLiveWorld) {
+      this.offworldMode = false;
+      this.bindWorldListeners(api);
+      this.syncCacheFromLive(api, liveWorldModelMgr, liveWorldMap, myGuildIdx);
+      worldModelMgr = liveWorldModelMgr;
+      worldMap = liveWorldMap;
+    } else {
+      this.offworldMode = true;
+      this.bindWorldListeners(api);
+      this.syncOffworld(api, now, myGuildIdx);
+      worldModelMgr = this.createOffworldWorldModelMgr(api);
+      worldMap = this.createOffworldWorldMap(this.worldCache);
+      this.ensureOffworldMap(api, now);
+    }
+    this.activeWorldModelMgr = worldModelMgr;
+    this.activeWorldMap = worldMap;
 
     var warModel = api.bs && api.bs.model && api.bs.model.war;
     if (!warModel || !warModel.myFleetMap || typeof warModel.myFleetMap.get !== 'function') {
@@ -614,6 +1358,15 @@ System.register([], function (_export, _context) {
     if (this.processSpeedActions(api, warModel, now)) return;
     if (this.processRepairRuby(api, warModel, now)) return;
     if (this.repairDamaged(api, worldModelMgr, warModel, now)) return;
+
+    if (this.offworldMode && (!this.worldCache.infoLoaded || !this.worldCache.declLoaded)) {
+      this.setPauseReason('SYNC');
+      return;
+    }
+
+    var attackTargets = collectDeclaredTargets(worldModelMgr, myGuildIdx);
+    var defenseTargets = collectDefenseTargets(worldModelMgr, myGuildIdx);
+    this.refreshSelections(worldModelMgr, attackTargets, defenseTargets);
 
     if (!attackTargets.length && !defenseTargets.length) {
       this.setPauseReason('NO_TARGET');
@@ -652,7 +1405,11 @@ System.register([], function (_export, _context) {
       this.setPauseReason('NO_DECLARED');
       return;
     }
-    var worldMap = api.worldManager.inst.worldMap;
+    if (this.offworldMode && !this.worldCache.geometry) {
+      this.ensureOffworldMap(api, now);
+      this.setPauseReason('MAP');
+      return;
+    }
     if (!worldMap || typeof worldMap.calCityDistance !== 'function') {
       this.setPauseReason('API');
       log('api missing world map');
@@ -706,9 +1463,9 @@ System.register([], function (_export, _context) {
     }
     var perFleet = 0;
     if (isAttack) {
-      var cost = calculateCost(api.warUtil, api.worldManager.inst.worldMap, targetCityId);
+      var cost = calculateCost(api.warUtil, this.activeWorldMap, targetCityId);
       if (!cost) {
-        this.setPauseReason('API');
+        this.setPauseReason(this.offworldMode && !this.worldCache.geometry ? 'MAP' : 'API');
         return;
       }
       var count = Math.min(fleets.length, affordableFleetCount(petrol, cost.perFleet));
@@ -723,10 +1480,45 @@ System.register([], function (_export, _context) {
   };
 
   CityWarController.prototype.processSpeedActions = function (api, warModel, now) {
-    if (!this.useSpeedRuby) return false;
     var fleetMap = warModel.myFleetMap;
     var states = api.protocol && api.protocol.FleetState || {};
     var movingState = num(states.MOVING, 2);
+    var self = this;
+    if (fleetMap && typeof fleetMap.forEach === 'function') {
+      fleetMap.forEach(function (fleet, key) {
+        var id = String(fleet && fleet.buildingId || key || '');
+        if (!id || !fleet) return;
+        var state = num(fleet.state, -1);
+        var seen = self.speedState[id];
+        if (state !== movingState) {
+          if (seen) {
+            seen.moving = false;
+            seen.endTs = 0;
+          }
+          delete self.speedDone[id];
+          return;
+        }
+        var endTs = num(fleet.moveEndTs, 0);
+        if (seen && seen.moving && seen.endTs > 0 && endTs > seen.endTs + 5 && self.speedDone[id]) {
+          delete self.speedDone[id];
+          log('speed ruby new route ' + id + ' endTs=' + endTs);
+        }
+        if (!seen) seen = self.speedState[id] = { moving: false, endTs: 0 };
+        seen.moving = true;
+        seen.endTs = endTs;
+        if (!self.speedPending[id] && !self.speedDone[id] && self.shipRepair(id).speedRuby) {
+          self.speedPending[id] = {
+            createdAt: now,
+            count: 0,
+            lastEndTs: 0,
+            lastSentAt: 0,
+            nextAt: 0,
+            attempts: 0
+          };
+          log('speed pending watch ' + id + ' observed movement');
+        }
+      });
+    }
     var speedCost = warParam(api, '行军加速消耗', 0);
     var speedRuby = rubyNum(api);
     var maxTimes = normalizeSpeedTimes(this.repairConfig.speedTimes);
@@ -741,31 +1533,50 @@ System.register([], function (_export, _context) {
       var movingFleet = fleetMap.get(id);
       if (!movingFleet) {
         delete this.speedPending[id];
+        delete this.speedDone[id];
+        log('speed ruby stop missing fleet ' + id);
         continue;
       }
-      if (num(movingFleet.state, -1) !== movingState) {
-        if (now - num(record.createdAt, now) > SPEED_MOVE_GRACE_MS) delete this.speedPending[id];
+      var state = num(movingFleet.state, -1);
+      if (state !== movingState) {
+        if (record.sawMoving) {
+          delete this.speedPending[id];
+          delete this.speedDone[id];
+          log('speed ruby stop left moving ' + id + ' state=' + state);
+        } else if (now - num(record.createdAt, now) > SPEED_MOVE_GRACE_MS) {
+          delete this.speedPending[id];
+          log('speed ruby stop not moving ' + id + ' state=' + state);
+        }
         continue;
       }
+      record.sawMoving = true;
       if (record.nextAt && record.nextAt > now) continue;
       if (num(record.count, 0) >= maxTimes) {
         delete this.speedPending[id];
+        this.speedDone[id] = true;
         log('speed ruby done ' + id + ' ' + maxTimes + '/' + maxTimes);
         continue;
       }
       if (!isFinite(speedRuby) || speedRuby < Math.max(0, speedCost)) {
         delete this.speedPending[id];
+        this.speedDone[id] = true;
         log('speed ruby skip no ruby have=' + speedRuby + ' need=' + speedCost);
         continue;
       }
       var endTs = num(movingFleet.moveEndTs, 0);
       if (!(endTs > 0)) {
-        delete this.speedPending[id];
+        if (!record.waitEndLogged) {
+          record.waitEndLogged = true;
+          log('speed ruby wait endTs ' + id);
+        }
+        record.nextAt = now + SPEED_RUBY_GAP_MS;
         continue;
       }
+      record.waitEndLogged = false;
       if (record.lastEndTs && endTs >= record.lastEndTs) {
         if (record.lastSentAt && now - record.lastSentAt > SPEED_END_WAIT_MS) {
           delete this.speedPending[id];
+          this.speedDone[id] = true;
           log('speed ruby stop no decrease ' + id + ' endTs=' + endTs);
         } else {
           record.nextAt = now + SPEED_RUBY_GAP_MS;
@@ -774,6 +1585,7 @@ System.register([], function (_export, _context) {
       }
       if (num(record.attempts, 0) >= SPEED_RUBY_MAX_ATTEMPTS) {
         delete this.speedPending[id];
+        this.speedDone[id] = true;
         log('speed ruby stop attempts ' + id);
         continue;
       }
@@ -811,6 +1623,7 @@ System.register([], function (_export, _context) {
       this.lastError = String(e);
       if (num(record.attempts, 0) >= SPEED_RUBY_MAX_ATTEMPTS) {
         delete this.speedPending[buildingId];
+        this.speedDone[buildingId] = true;
         log('speed ruby stop send error ' + buildingId + ' ' + e);
       } else {
         record.nextAt = now + SPEED_RUBY_RETRY_MS;
@@ -938,7 +1751,7 @@ System.register([], function (_export, _context) {
       return api.protocol.SpeedUpType.SPEED_FLEET;
     }, 4), 4);
     var cost = num(safe(function () {
-      return api.warUtil.speedUpCostRuby(speedType, minutes);
+      return api.factoryUtil.speedUpCostRuby(speedType, minutes);
     }, NaN), NaN);
     var ruby = rubyNum(api);
     if (!isFinite(cost) || !isFinite(ruby) || ruby < cost) {
@@ -1039,19 +1852,20 @@ System.register([], function (_export, _context) {
     if (!ids.length) return;
     this.busyUntil = now + SEND_COOLDOWN_MS;
     var self = this;
-    if (this.useSpeedRuby) {
-      for (var k = 0; k < ids.length; k++) {
-        if (!this.shipRepair(ids[k]).speedRuby) continue;
-        this.speedPending[ids[k]] = {
-          createdAt: now,
-          count: 0,
-          lastEndTs: 0,
-          lastSentAt: 0,
-          nextAt: 0,
-          attempts: 0
-        };
-      }
+    var watching = [];
+    for (var k = 0; k < ids.length; k++) {
+      if (!this.shipRepair(ids[k]).speedRuby) continue;
+      this.speedPending[ids[k]] = {
+        createdAt: now,
+        count: 0,
+        lastEndTs: 0,
+        lastSentAt: 0,
+        nextAt: 0,
+        attempts: 0
+      };
+      watching.push(ids[k]);
     }
+    log('speed pending watch ' + (watching.length ? watching.join(',') : 'none') + ' target=' + targetCityId + ' fleets=' + ids.length);
     var verb = isAttack ? 'attack' : 'defense';
     try {
       var msg = api.newMsg('MoveFleetsToCityRequest', {
@@ -1089,6 +1903,8 @@ System.register([], function (_export, _context) {
     this.enabled = !this.enabled;
     this.pending = Object.create(null);
     this.speedPending = Object.create(null);
+    this.speedDone = Object.create(null);
+    this.speedState = Object.create(null);
     this.repairingId = '';
     this.repairUntil = 0;
     this.busyUntil = 0;
@@ -1111,10 +1927,11 @@ System.register([], function (_export, _context) {
   CityWarController.prototype.cityName = function (cityId) {
     var id = num(cityId, 0);
     if (!id) return '';
-    if (this.api && this.api.worldManager && this.api.worldManager.inst && this.api.worldManager.inst.worldModelMgr) {
+    var worldModelMgr = this.contextWorldModelMgr(this.api);
+    if (worldModelMgr) {
       var city = safe(function () {
-        return this.api.worldManager.inst.worldModelMgr.getCityModel(id);
-      }.bind(this), null);
+        return worldModelMgr.getCityModel(id);
+      }, null);
       if (city && city.cityName) return String(city.cityName);
     }
     return '#' + id;
@@ -1172,7 +1989,7 @@ System.register([], function (_export, _context) {
   CityWarController.prototype.repairShips = function (api) {
     var out = [];
     var seen = Object.create(null);
-    var worldModelMgr = api && api.worldManager && api.worldManager.inst && api.worldManager.inst.worldModelMgr;
+    var worldModelMgr = this.contextWorldModelMgr(api);
     var warModel = api && api.bs && api.bs.model && api.bs.model.war;
     if (worldModelMgr && warModel && warModel.myFleetMap) {
       var troops = safe(function () {
@@ -1262,7 +2079,8 @@ System.register([], function (_export, _context) {
     if (!id) return;
     var entry = this.shipRepair(id);
     entry.speedRuby = !entry.speedRuby;
-    if (!entry.speedRuby) delete this.speedPending[id];
+    delete this.speedPending[id];
+    delete this.speedDone[id];
     this.saveRepairConfig();
     this.lastMenuLabel = '';
     this.refreshMenuButton();
@@ -1286,7 +2104,7 @@ System.register([], function (_export, _context) {
       var cityId = isDefense ? this.defenseCityId : this.attackCityId;
       var name = shortName(this.cityName(cityId), 13);
       state += ' · ' + (isDefense ? 'THỦ ' : 'ĐÁNH ') + (name || '?');
-      if (this.useSpeedRuby) state += ' · TỐC x' + normalizeSpeedTimes(this.repairConfig.speedTimes);
+      state += ' · TỐC x' + normalizeSpeedTimes(this.repairConfig.speedTimes);
     }
     if (this.pauseReason) state += ' (' + this.pauseReason + ')';
     return 'AUTO THÀNH TRÌ: ' + state;
@@ -1351,6 +2169,7 @@ System.register([], function (_export, _context) {
     loadApi().then(function (api) {
       self.api = api;
       self.ensureRepairConfig(api);
+      self.contextWorldModelMgr(api);
       if (self.configRoot && self.configRoot.node && self.configRoot.node.isValid) self.refreshConfig();
     }).catch(function (e) {
       log('config api error ' + e);
@@ -1407,15 +2226,6 @@ System.register([], function (_export, _context) {
     log('objective ' + objective);
   };
 
-  CityWarController.prototype.toggleSpeedRuby = function () {
-    this.useSpeedRuby = !this.useSpeedRuby;
-    if (!this.useSpeedRuby) this.speedPending = Object.create(null);
-    this.lastMenuLabel = '';
-    this.refreshMenuButton();
-    this.refreshConfig();
-    log('ruby speed ' + (this.useSpeedRuby ? 'on' : 'off'));
-  };
-
   CityWarController.prototype.rowLabel = function (city, selected, withCounts) {
     var name = shortName(city.cityName || ('#' + num(city.cityId, 0)), 26);
     var label = (selected ? '✓ ' : '○ ') + name + ' L' + num(city.level, 0);
@@ -1455,8 +2265,8 @@ System.register([], function (_export, _context) {
 
     var attackTargets = [];
     var defenseTargets = [];
-    if (api && api.worldManager && api.worldManager.inst && api.worldManager.inst.worldModelMgr) {
-      var worldModelMgr = api.worldManager.inst.worldModelMgr;
+    var worldModelMgr = this.contextWorldModelMgr(api);
+    if (worldModelMgr) {
       var myGuildIdx = num(safe(function () {
         return api.warUtil.myGuildIndex();
       }, 0), 0);
@@ -1643,9 +2453,9 @@ System.register([], function (_export, _context) {
     var speedW = innerW - 128 - 24;
     var sideX = speedW / 2 + 12 + 32;
     var speedY = -ph / 2 + 460;
-    app.makeButton(root.node, 'TĂNG TỐC DI CHUYỂN: ' + (this.useSpeedRuby ? 'BẬT' : 'TẮT') + ' · x' + normalizeSpeedTimes(this.repairConfig.speedTimes), 0, speedY, speedW, 64, function () {
-      self.toggleSpeedRuby();
-    }, { fontSize: 21, lineHeight: 25, radius: 16, variant: this.useSpeedRuby ? 'on' : 'default' });
+    app.makeLabel(root.node, 'SỐ LẦN TĂNG TỐC: x' + normalizeSpeedTimes(this.repairConfig.speedTimes), 21, soft, 0, speedY, speedW, 64, {
+      lineHeight: 26
+    });
     app.makeButton(root.node, '-', -sideX, speedY, 64, 64, function () {
       self.changeSpeedTimes(-1);
     }, { fontSize: 32, radius: 16, variant: 'secondary' });
@@ -1666,7 +2476,7 @@ System.register([], function (_export, _context) {
     app.makeLabel(root.node, 'Chọn tàu để cấu hình sửa thường và tăng tốc riêng. Sửa thường chỉ dùng xăng; tăng tốc di chuyển dùng Ruby.', 18, soft, 0, -ph / 2 + 320, innerW, 52, {
       wrap: true, lineHeight: 23
     });
-    app.makeLabel(root.node, 'Quyền tăng tốc lưu theo tài khoản; công tắc tăng tốc tổng chỉ có hiệu lực trong phiên.', 18, soft, 0, -ph / 2 + 256, innerW, 52, {
+    app.makeLabel(root.node, 'Mỗi tàu tự bật hoặc tắt Ruby di chuyển; số lần áp dụng cho mỗi lượt di chuyển.', 18, soft, 0, -ph / 2 + 256, innerW, 52, {
       wrap: true, lineHeight: 23
     });
     if (this.pauseReason) {
